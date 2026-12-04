@@ -123,11 +123,11 @@
     syncing = true
     try {
       const list = (await FBMT.flights(http, acc)).sort((a, b) => a.start_ts - b.start_ts)
-      const known = new Set(mem.map((r) => r.mtId).filter(Boolean))
+      const known = new Set(mem.map((r) => r.mtId).filter(Boolean)), st = stones()
       let added = 0, dup = 0
       for (const t of list) {
         const id = String(t.id)
-        if (known.has(id)) continue
+        if (known.has(id) || FBGroups.isDeleted(st, id, t.start_ts * 1000)) continue
         const text = await FBMT.gpx(http, acc, id)
         if (text == null) continue
         const r = await addFlight(String(t.name || 'Flug').slice(0, 80), FBCore.parseGpx(text).fixes, { mtId: id })
@@ -174,37 +174,172 @@
     }
   }
 
+  // ---------- Einstellungen, Gruppen, Löschen ----------
+  const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v } catch (e) { return d } }
+  const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) { /* egal */ } }
+  const SET = () => jget('fb_set', {})
+  const setSet = (f) => { const s = SET(); f(s); jset('fb_set', s) }
+  const cells = () => jget('fb_cells', {})
+  const stones = () => jget('fb_del', [])
+  function ctx() { const s = SET(); return { home: s.home || null, trips: s.trips || [], hidden: s.hidden || {}, tripNames: s.tripNames || {}, areas: s.areas || {}, cells: cells() } }
+  const areaName = (r) => FBGroups.areaOf(r, SET().areas || {}, cells())
+
+  /** Eigene Rückfrage statt confirm() (die WebView zeigt dessen Fenster nicht). */
+  function ask(msg, okLabel, danger) {
+    return new Promise((res) => {
+      const m = el('<div class="modal"><div class="card"><p style="margin:0 0 14px">' + esc(msg) + '</p><div class="row sp"><button class="btn ghost" id="mno">Abbrechen</button><button class="btn" id="myes"' + (danger ? ' style="background:var(--down);color:#fff"' : '') + '>' + esc(okLabel || 'OK') + '</button></div></div></div>')
+      document.body.appendChild(m)
+      const done = (v) => { m.remove(); res(v) }
+      $('#mno', m).onclick = () => done(false); $('#myes', m).onclick = () => done(true)
+    })
+  }
+  /** Kleines Formular: fields = [{id,label,value,list,type}] → Promise {id: Wert} oder null. */
+  function form(title, fields, okLabel) {
+    return new Promise((res) => {
+      const m = el('<div class="modal"><div class="card"><b>' + esc(title) + '</b><div style="margin-top:8px">' + fields.map((f) => '<label>' + esc(f.label) + '</label><input id="ff_' + f.id + '" type="' + (f.type || 'text') + '" value="' + esc(f.value || '') + '"' + (f.list ? ' list="dl_' + f.id + '"' : '') + ' autocapitalize="sentences">' + (f.list ? '<datalist id="dl_' + f.id + '">' + f.list.map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' : '')).join('') + '</div><div class="row sp"><button class="btn ghost" id="mno">Abbrechen</button><button class="btn" id="myes">' + esc(okLabel || 'OK') + '</button></div></div></div>')
+      document.body.appendChild(m)
+      $('#mno', m).onclick = () => { m.remove(); res(null) }
+      $('#myes', m).onclick = () => { const o = {}; for (const f of fields) o[f.id] = $('#ff_' + f.id, m).value.trim(); m.remove(); res(o) }
+    })
+  }
+  async function deleteFlights(list) {
+    const st = stones()
+    for (const r of list) { st.push(FBGroups.stone(r)); await del(r.id); const i = mem.indexOf(r); if (i >= 0) mem.splice(i, 1) }
+    jset('fb_del', st.slice(-3000))
+  }
+  const setAreaForSite = (site, area) => setSet((s) => { s.areas = s.areas || {}; if (area) s.areas[site] = area; else delete s.areas[site] })
+
+  /** Regionen (Bundesland/Land) per Ortssuche nachtragen – je Zelle von ca. 50 km, höchstens eine Anfrage pro Sekunde (wie im Tagebuch). */
+  let resolving = false
+  async function resolveCells() {
+    if (resolving || !mem.length) return
+    resolving = true
+    try {
+      const c = cells(), todo = new Map()
+      for (const r of mem) { const k = FBGroups.cell(r); if (!(k in c) && !todo.has(k)) todo.set(k, r) }
+      let n = 0
+      for (const [k, r] of todo) {
+        if (n++ >= 25) break
+        const x = await http({ url: 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=8&addressdetails=1&accept-language=de&lat=' + r.summary.takeoffLat + '&lon=' + r.summary.takeoffLon, method: 'GET', headers: { 'User-Agent': 'Flugbuch/1.0' } })
+        if (x.status !== 200) break
+        const ad = (JSON.parse(x.body).address) || {}
+        c[k] = ad.island || (['de', 'at', 'ch', 'it', 'fr', 'si'].includes(ad.country_code) && ad.state) || ad.country || ad.state || ''
+        jset('fb_cells', c)
+        await new Promise((r2) => setTimeout(r2, 1100))
+      }
+      if (n > 1 && (tab === 'trips' || (tab === 'flights' && listGroup === 'area') || (tab === 'stats') || tab === 'places') && !cur && !sheetOpen) render()
+    } catch (e) { /* offline: später weiter */ } finally { resolving = false }
+  }
+
   // ---------- Ansichten ----------
-  let tab = 'flights', statGroup = 'year', statYear = 'all', placeSel = null, placeMap = null
-  const recs = () => mem.map((r) => ({ summary: r.summary, site: r.site, glider: r.glider, id: r.id }))
+  let tab = 'flights', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'site'
+  let listGroup = 'none', search = '', selMode = false; const sel = new Set(); let openTrip = null
+  const TABS = { flights: 'Flüge', trips: 'Reisen', stats: 'Statistik', places: 'Orte' }
 
   function render() {
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab))
-    $('#title').textContent = { flights: 'Flüge', stats: 'Statistik', places: 'Orte' }[tab]
+    $('#title').textContent = TABS[tab]
     const tb = $('#topbtns'); tb.innerHTML = ''
+    if (tab === 'flights' && mem.length) { const s = el('<button class="btn ghost sm">' + (selMode ? 'Fertig' : 'Auswählen') + '</button>'); s.onclick = () => { selMode = !selMode; sel.clear(); render() }; tb.appendChild(s) }
     const imp = el('<button class="btn sm">+ Import</button>'); imp.onclick = pick
     const cl = el('<button class="btn ghost sm">☁</button>'); cl.onclick = () => openMT(); tb.append(cl, imp)
     const v = $('#view'); v.innerHTML = ''
+    document.querySelectorAll('.selbar').forEach((x) => x.remove())
     if (placeMap) placeMap = null
-    ;({ flights: viewFlights, stats: viewStats, places: viewPlaces })[tab](v)
+    ;({ flights: viewFlights, trips: viewTrips, stats: viewStats, places: viewPlaces })[tab](v)
+    resolveCells()
   }
   function pick() {
     const i = document.createElement('input'); i.type = 'file'; i.multiple = true
     i.onchange = async () => { const fs = []; for (const f of i.files) fs.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); if (fs.length) importFiles(fs) }
     i.click()
   }
+  const chipRow = (items, cur2, cb) => { const d = el('<div class="chips"></div>'); for (const [k, l] of items) { const b = el('<button class="chip' + (String(k) === String(cur2) ? ' on' : '') + '">' + esc(l) + '</button>'); b.onclick = () => cb(k); d.appendChild(b) } return d }
+  const sumLine = (s) => s.flights + ' Flug' + (s.flights === 1 ? '' : 'e') + ' · ' + num(s.hours, 1) + ' h · ' + num(s.km, 0) + ' km'
+
+  function flightCard(r) {
+    const s = r.summary, ar = areaName(r)
+    const c = el('<div class="card fl"><div class="row sp"><span class="t">' + (selMode ? '<span style="margin-right:8px">' + (sel.has(r.id) ? '☑' : '☐') + '</span>' : '') + esc(r.site || 'Ohne Ort') + '</span><span class="dim">' + fmtDate(s.takeoffTimeMs) + ' ' + fmtTime(s.takeoffTimeMs) + '</span></div>' +
+      '<div class="row sp dim"><span>' + fmtDur(s.durationS) + ' · ' + km(s.trackLengthM) + ' · max ' + Math.round(s.maxAlt) + ' m</span><span>' + s.thermalCount + ' Thermik' + (s.thermalCount === 1 ? '' : 'en') + '</span></div>' +
+      (ar || r.glider ? '<div class="dim">' + esc([ar, r.glider].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>')
+    c.onclick = () => { if (selMode) { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); render() } else openDetail(r.id) }
+    return c
+  }
 
   function viewFlights(v) {
-    if (!mem.length) { v.innerHTML = '<div class="empty"><div class="big">Noch keine Flüge</div><p>Mit „+ Import“ IGC- oder GPX-Dateien (auch ZIP) laden – oder eine Datei aus dem Dateimanager mit Flugbuch öffnen.</p></div>'; return }
-    for (const r of mem) {
-      const s = r.summary
-      const c = el('<div class="card fl"><div class="row sp"><span class="t">' + esc(r.site || 'Ohne Ort') + '</span><span class="dim">' + fmtDate(s.takeoffTimeMs) + ' ' + fmtTime(s.takeoffTimeMs) + '</span></div>' +
-        '<div class="row sp dim"><span>' + fmtDur(s.durationS) + ' · ' + km(s.trackLengthM) + ' · max ' + Math.round(s.maxAlt) + ' m</span><span>' + s.thermalCount + ' Thermik' + (s.thermalCount === 1 ? '' : 'en') + '</span></div>' +
-        (r.glider ? '<div class="dim">' + esc(r.glider) + '</div>' : '') + '</div>')
-      c.onclick = () => openDetail(r.id); v.appendChild(c)
+    if (!mem.length) { v.innerHTML = '<div class="empty"><div class="big">Noch keine Flüge</div><p>Mit „+ Import“ IGC- oder GPX-Dateien (auch ZIP) laden, mit ☁ von Meine Touren holen – oder eine Datei aus dem Dateimanager mit Flugbuch öffnen.</p></div>'; return }
+    const inp = el('<input type="search" placeholder="Suchen: Ort, Gebiet, Schirm, Notiz" value="' + esc(search) + '">')
+    inp.oninput = () => { search = inp.value; const pos = inp.selectionStart; render(); const n = $('#view input'); if (n) { n.focus(); n.setSelectionRange(pos, pos) } }
+    v.appendChild(inp)
+    v.appendChild(chipRow([['none', 'Alle'], ['day', 'Tag'], ['site', 'Ort'], ['area', 'Gebiet'], ['trip', 'Reise']], listGroup, (k) => { listGroup = k; render() }))
+    const q = search.trim().toLowerCase()
+    const list = q ? mem.filter((r) => (r.site + ' ' + areaName(r) + ' ' + r.glider + ' ' + r.note + ' ' + r.name).toLowerCase().includes(q)) : mem
+    if (!list.length) { v.appendChild(el('<div class="empty">Nichts gefunden.</div>')); return }
+    for (const g of FBGroups.group(list, listGroup, ctx())) {
+      if (g.title) v.appendChild(el('<div class="gh"><b>' + esc(g.title) + '</b><span class="dim">' + sumLine(g.sum) + '</span></div>'))
+      for (const r of g.items) v.appendChild(flightCard(r))
+    }
+    if (selMode) {
+      const bar = el('<div class="selbar"><span>' + sel.size + ' gewählt</span><button class="btn ghost sm" id="sall">Alle</button><button class="btn ghost sm" id="sset">Ort/Gebiet</button><button class="btn sm" id="sdel" style="background:var(--down);color:#fff">Löschen</button></div>')
+      $('#app').insertBefore(bar, $('#tabs'))
+      $('#sall').onclick = () => { list.forEach((r) => sel.add(r.id)); render() }
+      $('#sset').onclick = async () => {
+        if (!sel.size) return toast('Erst Flüge auswählen')
+        const sites = [...new Set(mem.map((x) => x.site).filter(Boolean))]
+        const o = await form(sel.size + ' Flüge ändern', [{ id: 'site', label: 'Startplatz (leer = nicht ändern)', list: sites }, { id: 'glider', label: 'Schirm (leer = nicht ändern)', list: [...new Set(mem.map((x) => x.glider).filter(Boolean))] }, { id: 'area', label: 'Fluggebiet des Startplatzes (leer = nicht ändern)', list: [...new Set(Object.values(SET().areas || {}))] }], 'Übernehmen')
+        if (!o) return
+        for (const r of mem.filter((x) => sel.has(x.id))) { if (o.site) r.site = o.site; if (o.glider) r.glider = o.glider; if (o.area && (r.site || o.site)) setAreaForSite(r.site, o.area); await save(r) }
+        toast('Geändert'); sel.clear(); render()
+      }
+      $('#sdel').onclick = async () => {
+        if (!sel.size) return toast('Erst Flüge auswählen')
+        if (!(await ask(sel.size + ' Flug' + (sel.size === 1 ? '' : 'e') + ' löschen? Beim Abgleich mit Meine Touren kommen sie nicht zurück.', 'Löschen', true))) return
+        await deleteFlights(mem.filter((r) => sel.has(r.id))); sel.clear(); selMode = false; toast('Gelöscht'); render()
+      }
     }
   }
 
+  // ----- Reisen -----
+  function viewTrips(v) {
+    if (!mem.length) { v.innerHTML = '<div class="empty">Noch keine Flüge.</div>'; return }
+    const c = ctx(), homes = FBGroups.home(mem, c.home)
+    const hb = el('<div class="card"><b>Heimat</b><div class="dim" style="margin:4px 0 8px">' + (c.home ? 'Startplatz ' + esc(c.home.name) : homes.length ? 'automatisch erkannt (Gebiet mit den meisten Flügen)' : 'noch nicht erkannt – Reisen werden erst erkannt, wenn die Heimat bekannt ist') + '. Flüge mehr als 60 km davon entfernt bilden eine Reise.</div><div class="row"><button class="btn ghost sm" id="hset">Heimat wählen</button><button class="btn sm" id="tadd">+ Zeitraum anlegen</button></div></div>')
+    v.appendChild(hb)
+    $('#hset', hb).onclick = async () => {
+      const sites = [...new Set(mem.map((x) => x.site).filter(Boolean))]
+      const o = await form('Heimat-Startplatz', [{ id: 'n', label: 'Startplatz (leer = automatisch erkennen)', value: c.home ? c.home.name : '', list: sites }])
+      if (!o) return
+      const l = mem.filter((x) => x.site === o.n)
+      setSet((s) => { if (o.n && l.length) s.home = { name: o.n, lat: l.reduce((a, x) => a + x.summary.takeoffLat, 0) / l.length, lon: l.reduce((a, x) => a + x.summary.takeoffLon, 0) / l.length }; else delete s.home })
+      if (o.n && !l.length) toast('Diesen Startplatz gibt es bei keinem Flug'); render()
+    }
+    $('#tadd', hb).onclick = async () => {
+      const today = new Date().toISOString().slice(0, 10)
+      const o = await form('Zeitraum / Urlaub', [{ id: 'name', label: 'Name (z. B. Urlaub Bassano 2026)' }, { id: 'from', label: 'Von', type: 'date', value: today }, { id: 'to', label: 'Bis', type: 'date', value: today }], 'Anlegen')
+      if (!o || !o.name || !o.from || !o.to) return
+      const f = new Date(o.from + 'T00:00:00').getTime(), t = new Date(o.to + 'T00:00:00').getTime()
+      if (!(t >= f)) return toast('„Bis“ liegt vor „Von“')
+      setSet((s) => { s.trips = (s.trips || []).concat({ id: 'm' + Date.now(), name: o.name, from: f, to: t }) }); render()
+    }
+    const tl = FBGroups.trips(mem, c)
+    if (!tl.length) v.appendChild(el('<div class="empty">Keine Reisen erkannt. Mit „+ Zeitraum anlegen“ kannst du einen Urlaub selbst festlegen.</div>'))
+    for (const t of tl) {
+      const ar = FBGroups.tripArea(t, c.areas, c.cells), title = FBGroups.tripTitle(t, ar), open = openTrip === t.id
+      const card = el('<div class="card"><div class="row sp"><b>' + esc(title) + '</b><span class="dim">' + (t.auto ? 'erkannt' : 'eigen') + '</span></div><div class="dim">' + FBGroups.range(t.first, t.last) + (t.auto ? '' : '') + '</div><div class="dim">' + sumLine(t.sum) + (t.days ? ' · ' + t.days + ' Flugtage' : '') + '</div></div>')
+      card.onclick = () => { openTrip = open ? null : t.id; render() }
+      if (open) {
+        const acts = el('<div class="row" style="margin:8px 0"><button class="btn ghost sm" id="trn">Umbenennen</button><button class="btn ghost sm" id="trd" style="color:#ff5a5f">' + (t.auto ? 'Ausblenden' : 'Entfernen') + '</button></div>')
+        acts.onclick = (e) => e.stopPropagation()
+        card.appendChild(acts)
+        $('#trn', acts).onclick = async () => { const o = await form('Reise umbenennen', [{ id: 'n', label: 'Name (leer = automatisch)', value: t.name }]); if (!o) return; setSet((s) => { if (t.auto) { s.tripNames = s.tripNames || {}; o.n ? (s.tripNames[t.id] = o.n) : delete s.tripNames[t.id] } else { const d = (s.trips || []).find((x) => x.id === t.id); if (d && o.n) d.name = o.n } }); render() }
+        $('#trd', acts).onclick = async () => { if (!(await ask(t.auto ? 'Diese erkannte Reise ausblenden? Die Flüge bleiben erhalten.' : 'Diesen Zeitraum entfernen? Die Flüge bleiben erhalten.', t.auto ? 'Ausblenden' : 'Entfernen', true))) return; setSet((s) => { if (t.auto) { s.hidden = s.hidden || {}; s.hidden[t.id] = 1 } else s.trips = (s.trips || []).filter((x) => x.id !== t.id) }); render() }
+        for (const r of t.items) { const f = flightCard(r); f.style.background = 'var(--card2)'; f.onclick = (e) => { e.stopPropagation(); openDetail(r.id) }; card.appendChild(f) }
+      }
+      v.appendChild(card)
+    }
+  }
+
+  // ----- Statistik -----
   const kv = (b, s) => '<div class="kv"><b>' + b + '</b><span>' + s + '</span></div>'
   function totals(list) {
     const P = FBCore.Stats.between(list, 0, 9e15)
@@ -213,47 +348,57 @@
   }
   function viewStats(v) {
     if (!mem.length) { v.innerHTML = '<div class="empty">Noch keine Daten.</div>'; return }
+    const c = ctx(), tl = FBGroups.trips(mem, c)
     const years = [...new Set(mem.map((r) => new Date(r.summary.takeoffTimeMs).getFullYear()))].sort((a, b) => b - a)
-    const all = recs()
-    const list = statYear === 'all' ? all : all.filter((r) => new Date(r.summary.takeoffTimeMs).getFullYear() === +statYear)
-    const chips = (items, cur, cb) => { const d = el('<div class="chips"></div>'); for (const [k, l] of items) { const b = el('<button class="chip' + (String(k) === String(cur) ? ' on' : '') + '">' + l + '</button>'); b.onclick = () => cb(k); d.appendChild(b) } return d }
-    v.appendChild(chips([['all', 'Alle'], ...years.map((y) => [y, y])], statYear, (k) => { statYear = k; render() }))
-    v.appendChild(el('<div>' + totals(list) + '</div>'))
-    v.appendChild(el('<div style="height:12px"></div>'))
-    v.appendChild(chips([['year', 'Jahr'], ['month', 'Monat'], ['site', 'Ort'], ['glider', 'Schirm']], statGroup, (k) => { statGroup = k; render() }))
-    const rows = { year: FBCore.Stats.byYear, month: (l) => FBCore.Stats.byMonth(l).reverse(), site: FBCore.Stats.bySite, glider: FBCore.Stats.byGlider }[statGroup](list)
+    let list = mem
+    if (statFilter.startsWith('y:')) list = mem.filter((r) => new Date(r.summary.takeoffTimeMs).getFullYear() === +statFilter.slice(2))
+    else if (statFilter.startsWith('t:')) { const t = tl.find((x) => x.id === statFilter.slice(2)); list = t ? t.items : [] ; if (!t) statFilter = 'all' }
+    v.appendChild(chipRow([['all', 'Alle'], ...years.map((y) => ['y:' + y, y])], statFilter, (k) => { statFilter = k; render() }))
+    if (tl.length) v.appendChild(chipRow(tl.slice(0, 8).map((t) => ['t:' + t.id, FBGroups.tripTitle(t, FBGroups.tripArea(t, c.areas, c.cells))]), statFilter, (k) => { statFilter = k; render() }))
+    v.appendChild(el('<div>' + totals(list) + '</div>')); v.appendChild(el('<div style="height:12px"></div>'))
+    v.appendChild(chipRow([['year', 'Jahr'], ['month', 'Monat'], ['day', 'Tag'], ['site', 'Ort'], ['area', 'Gebiet'], ['trip', 'Reise'], ['glider', 'Schirm']], statGroup, (k) => { statGroup = k; render() }))
+    let rows
+    if (['day', 'site', 'area', 'trip'].includes(statGroup)) rows = FBGroups.group(list, statGroup, c).map((g) => ({ key: g.title, flights: g.sum.flights, hours: g.sum.hours, trackKm: g.sum.km, maxAlt: g.sum.maxAlt }))
+    else rows = { year: FBCore.Stats.byYear, month: (l) => FBCore.Stats.byMonth(l).reverse(), glider: FBCore.Stats.byGlider }[statGroup](list)
     const maxH = Math.max(0.01, ...rows.map((r) => r.hours))
     let h = '<div class="card"><table><tr><th></th><th>Flüge</th><th>Std</th><th>km</th><th>max m</th></tr>'
     for (const r of rows) h += '<tr><td>' + esc(r.key) + '<div class="bar" style="width:' + Math.round(r.hours / maxH * 100) + '%;opacity:.6;margin-top:3px"></div></td><td>' + r.flights + '</td><td>' + num(r.hours, 1) + '</td><td>' + num(r.trackKm, 0) + '</td><td>' + Math.round(r.maxAlt) + '</td></tr>'
     v.appendChild(el(h + '</table></div>'))
-    // Bestwerte
-    const best = (f, fmt, title) => { const r = [...mem].sort((a, b) => f(b.summary) - f(a.summary))[0]; return r ? '<tr><td>' + title + '</td><td>' + fmt(f(r.summary)) + '</td><td>' + fmtDate(r.summary.takeoffTimeMs) + '</td></tr>' : '' }
+    const best = (f, fmt, title) => { const r = [...list].sort((a, b) => f(b.summary) - f(a.summary))[0]; return r ? '<tr><td>' + title + '</td><td>' + fmt(f(r.summary)) + '</td><td>' + fmtDate(r.summary.takeoffTimeMs) + '</td></tr>' : '' }
     v.appendChild(el('<div class="card"><b>Bestwerte</b><table>' + best((s) => s.durationS, fmtDur, 'Längster Flug') + best((s) => s.maxAlt, (x) => Math.round(x) + ' m', 'Höchster Punkt') + best((s) => s.maxClimb, (x) => '+' + num(x, 1) + ' m/s', 'Bestes Steigen') + best((s) => s.trackLengthM, km, 'Längste Strecke') + best((s) => s.maxDistFromTakeoffM, km, 'Weiteste Entfernung vom Start') + '</table></div>'))
   }
 
+  // ----- Orte / Gebiete -----
   function viewPlaces(v) {
     if (!mem.length) { v.innerHTML = '<div class="empty">Noch keine Flüge.</div>'; return }
-    const sites = new Map()
-    for (const r of mem) { const k = r.site || 'Ohne Ort'; if (!sites.has(k)) sites.set(k, { name: k, list: [] }); sites.get(k).list.push(r) }
+    v.appendChild(chipRow([['site', 'Startplätze'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
+    const sites = new Map(), none = placeMode === 'area' ? 'Ohne Gebiet' : 'Ohne Ort'
+    for (const r of mem) { const k = (placeMode === 'area' ? areaName(r) : r.site) || none; if (!sites.has(k)) sites.set(k, { name: k, list: [] }); sites.get(k).list.push(r) }
     const items = [...sites.values()].map((s) => ({ ...s, lat: s.list.reduce((a, r) => a + r.summary.takeoffLat, 0) / s.list.length, lon: s.list.reduce((a, r) => a + r.summary.takeoffLon, 0) / s.list.length }))
     const cv = el('<canvas class="map"></canvas>'); v.appendChild(cv)
     const info = el('<div class="card dim" style="margin-top:10px">Marker antippen für Details.</div>'); v.appendChild(info)
     const maxN = Math.max(...items.map((s) => s.list.length))
-    const m = new TileMap(cv, (ctx, map) => {
+    const m = new TileMap(cv, (ctx2, map) => {
       for (const s of items) {
         const p = map.project(s.lat, s.lon), r = 7 + 12 * Math.sqrt(s.list.length / maxN), on = placeSel === s.name
-        ctx.fillStyle = on ? '#ffb703' : '#3da9fcdd'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2
-        ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.fill(); ctx.stroke()
-        ctx.fillStyle = '#000'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(s.list.length, p[0], p[1] + 4)
-        ctx.fillStyle = '#fff'; ctx.fillText(s.name, p[0], p[1] - r - 4)
+        ctx2.fillStyle = on ? '#ffb703' : '#3da9fcdd'; ctx2.strokeStyle = '#fff'; ctx2.lineWidth = 2
+        ctx2.beginPath(); ctx2.arc(p[0], p[1], r, 0, 7); ctx2.fill(); ctx2.stroke()
+        ctx2.fillStyle = '#000'; ctx2.font = 'bold 11px sans-serif'; ctx2.textAlign = 'center'; ctx2.fillText(s.list.length, p[0], p[1] + 4)
+        ctx2.fillStyle = '#fff'; ctx2.fillText(s.name, p[0], p[1] - r - 4)
       }
     })
     m.onTap = (x, y) => {
       let hit = null, bd = 30
       for (const s of items) { const p = m.project(s.lat, s.lon), d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; hit = s } }
       placeSel = hit ? hit.name : null; m.draw()
-      if (hit) { const P = FBCore.Stats.between(recs().filter((r) => (r.site || 'Ohne Ort') === hit.name), 0, 9e15); info.className = 'card'; info.innerHTML = '<b>' + esc(hit.name) + '</b><div class="dim">' + P.flights + ' Flüge · ' + num(P.hours, 1) + ' h · ' + num(P.trackKm, 0) + ' km · max ' + Math.round(P.maxAlt) + ' m · bestes Steigen +' + num(P.bestClimb, 1) + ' m/s</div>' }
-      else { info.className = 'card dim'; info.textContent = 'Marker antippen für Details.' }
+      if (hit) {
+        const P = FBGroups.sumOf(hit.list), bc = Math.max(...hit.list.map((r) => r.summary.maxClimb))
+        info.className = 'card'; info.innerHTML = '<b>' + esc(hit.name) + '</b><div class="dim">' + sumLine(P) + ' · max ' + Math.round(P.maxAlt) + ' m · bestes Steigen +' + num(bc, 1) + ' m/s</div>'
+        if (placeMode === 'site' && hit.name !== none) {
+          const b = el('<button class="btn ghost sm" style="margin-top:8px">Fluggebiet: ' + esc((SET().areas || {})[hit.name] || 'automatisch') + ' ändern</button>'); info.appendChild(b)
+          b.onclick = async () => { const o = await form('Fluggebiet für ' + hit.name, [{ id: 'a', label: 'Name des Fluggebiets (leer = automatisch)', value: (SET().areas || {})[hit.name] || '', list: [...new Set(Object.values(SET().areas || {}))] }]); if (!o) return; setAreaForSite(hit.name, o.a); render() }
+        }
+      } else { info.className = 'card dim'; info.textContent = 'Marker antippen für Details.' }
     }
     placeMap = m
     const zb = el('<div class="row" style="margin-top:8px"></div>'); const a = el('<button class="btn ghost sm">＋</button>'), b = el('<button class="btn ghost sm">－</button>')
@@ -377,17 +522,18 @@
     body.appendChild(el(h + '</table></div>'))
     const sites = [...new Set(mem.map((x) => x.site).filter(Boolean))], gl = [...new Set(mem.map((x) => x.glider).filter(Boolean))]
     const f = el('<div class="card"><label>Startplatz / Gelände</label><input id="fsite" list="dlsite" value="' + esc(r.site) + '"><datalist id="dlsite">' + sites.map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
+      '<label>Fluggebiet des Startplatzes</label><input id="far" list="dlar" value="' + esc((SET().areas || {})[r.site] || '') + '" placeholder="' + esc(areaName(r) || 'automatisch') + '"><datalist id="dlar">' + [...new Set(Object.values(SET().areas || {}))].map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
       '<label>Schirm</label><input id="fgl" list="dlgl" value="' + esc(r.glider) + '"><datalist id="dlgl">' + gl.map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
       '<label>Notiz</label><textarea id="fnote" rows="3">' + esc(r.note) + '</textarea><div class="row"><button class="btn" id="fsave">Speichern</button></div></div>')
     body.appendChild(f)
-    $('#fsave').onclick = async () => { r.site = $('#fsite').value.trim(); r.glider = $('#fgl').value.trim(); r.note = $('#fnote').value; await save(r); toast('Gespeichert'); $('#detail h1').textContent = r.site || 'Flug' }
+    $('#fsave').onclick = async () => { r.site = $('#fsite').value.trim(); if (r.site) setAreaForSite(r.site, $('#far').value.trim()); r.glider = $('#fgl').value.trim(); r.note = $('#fnote').value; await save(r); toast('Gespeichert'); $('#detail h1').textContent = r.site || 'Flug' }
     const ex = el('<div class="card"><div class="row"><button class="btn ghost" id="eigc">IGC speichern</button><button class="btn ghost" id="egpx">GPX speichern</button></div><div class="row" style="margin-top:8px"><button class="btn ghost" id="edel" style="color:#ff5a5f">Flug löschen</button></div></div>')
     body.appendChild(ex)
     const out = (name, mime, txt) => { const b64 = btoa(unescape(encodeURIComponent(txt))); if (window.Android && Android.saveFile) Android.saveFile(name, mime, b64); else { const a2 = document.createElement('a'); a2.href = 'data:' + mime + ';base64,' + b64; a2.download = name; a2.click() } }
     const base = new Date(s.takeoffTimeMs).toISOString().slice(0, 10) + (r.site ? '-' + r.site.replace(/[^A-Za-z0-9ÄÖÜäöüß]+/g, '_') : '')
     $('#eigc').onclick = () => out(base + '.igc', 'application/octet-stream', FBCore.writeIgc(fixes, '', r.glider))
     $('#egpx').onclick = () => out(base + '.gpx', 'application/gpx+xml', FBCore.writeGpx(fixes, r.site || 'Flug'))
-    $('#edel').onclick = async () => { if (!confirm('Diesen Flug löschen?')) return; await del(r.id); mem.splice(mem.indexOf(r), 1); closeDetail() }
+    $('#edel').onclick = async () => { if (!(await ask('Diesen Flug löschen? Beim Abgleich mit Meine Touren kommt er nicht zurück.', 'Löschen', true))) return; await deleteFlights([r]); closeDetail() }
   }
 
   // ---------- Start ----------

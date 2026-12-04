@@ -33,3 +33,8 @@ label{color:var(--dim);font-size:12px}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#000c;padding:10px 16px;border-radius:20px;z-index:9;max-width:85%}
 .bar{height:8px;border-radius:4px;background:var(--acc)}
 input[type=range]{padding:0;margin:6px 0}
+
+.gh{display:flex;justify-content:space-between;align-items:baseline;margin:14px 2px 6px;gap:8px}.gh span{font-size:12px}
+.modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:20;padding:20px}.modal .card{width:100%;max-width:420px;margin:0}
+.selbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--card2)}.selbar span{flex:1}
+#tabs button{font-size:13px}
