@@ -433,7 +433,8 @@
     }
     placeMap = m
     const zb = el('<div class="row" style="margin-top:8px"></div>'); const a = el('<button class="btn ghost sm">＋</button>'), b = el('<button class="btn ghost sm">－</button>')
-    a.onclick = () => m.zoom(1); b.onclick = () => m.zoom(-1); zb.append(a, b); v.appendChild(zb)
+    const sb2 = el('<button class="btn ghost sm">' + (m.getStyle() === 'sat' ? 'Karte' : 'Satellit') + '</button>'); sb2.onclick = () => { m.setStyle(m.getStyle() === 'sat' ? 'map' : 'sat'); sb2.textContent = m.getStyle() === 'sat' ? 'Karte' : 'Satellit' }
+    a.onclick = () => m.zoom(1); b.onclick = () => m.zoom(-1); zb.append(a, b, sb2); v.appendChild(zb)
     requestAnimationFrame(() => m.fit(items.map((s) => [s.lat, s.lon]), 80))
   }
 
@@ -473,7 +474,8 @@
       dot(s.takeoffLat, s.takeoffLon, '#3ddc84', 'Start'); dot(s.landingLat, s.landingLon, '#ff5a5f', 'Landung')
     })
     const zb = el('<div class="row" style="margin-top:8px"></div>'); const p = el('<button class="btn ghost sm">＋</button>'), q = el('<button class="btn ghost sm">－</button>')
-    p.onclick = () => m.zoom(1); q.onclick = () => m.zoom(-1); zb.append(p, q, el('<span class="dim" style="font-size:12px">grün = Steigen, rot = starkes Sinken, gelb = Thermik</span>')); body.appendChild(zb)
+    p.onclick = () => m.zoom(1); q.onclick = () => m.zoom(-1); const sb = el('<button class="btn ghost sm">' + (m.getStyle() === 'sat' ? 'Karte' : 'Satellit') + '</button>'); sb.onclick = () => { m.setStyle(m.getStyle() === 'sat' ? 'map' : 'sat'); sb.textContent = m.getStyle() === 'sat' ? 'Karte' : 'Satellit' }
+    zb.append(p, q, sb, el('<span class="dim" style="font-size:12px">grün = Steigen, rot = starkes Sinken, gelb = Thermik</span>')); body.appendChild(zb)
     requestAnimationFrame(() => m.fit(fixes.slice(s.takeoffIdx, s.landingIdx + 1).filter((_, i) => i % 5 === 0).map((f) => [f.lat, f.lon]), 50))
   }
 
@@ -502,6 +504,8 @@
     requestAnimationFrame(() => draw())
   }
 
+  const styleNow = () => (jget('fb_style3d', 'map') === 'sat' ? 'sat' : 'map')
+  const setStyleNow = (s) => jset('fb_style3d', s)
   function tab3d(body) {
     const { fixes, a } = cur, s = a.summary
     const wrap = el('<div style="position:relative"><canvas class="v3" id="v3g"></canvas><canvas class="v3" id="v3o" style="position:absolute;left:0;top:0;background:none"></canvas><div id="v3msg" class="dim" style="position:absolute;left:12px;top:30px;font-size:13px">Gelände wird geladen …</div></div>')
@@ -509,7 +513,8 @@
     const cg = $('#v3g', wrap), co = $('#v3o', wrap), msg = $('#v3msg', wrap)
     const row = el('<div class="row" style="margin-top:8px;flex-wrap:wrap"></div>')
     const play = el('<button class="btn sm">▶ Abspielen</button>'), reset = el('<button class="btn ghost sm">Ansicht</button>'), zi = el('<button class="btn ghost sm">＋</button>'), zo = el('<button class="btn ghost sm">－</button>'), hi = el('<button class="btn ghost sm">Höhe ↑</button>'), lo = el('<button class="btn ghost sm">Höhe ↓</button>')
-    row.append(play, reset, zi, zo, hi, lo); body.appendChild(row)
+    const sat = el('<button class="btn ghost sm">' + (styleNow() === 'sat' ? 'Karte' : 'Satellit') + '</button>')
+    row.append(play, reset, zi, zo, hi, lo, sat); body.appendChild(row)
     const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl)
     const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen und neigen · zwei Finger = zoomen · Regler = Zeitpunkt · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
     let v = null, token = cur
@@ -529,9 +534,10 @@
     }
     let tv = null
     try {
-      tv = new Terrain3D(cg, co, fixes, a.vario, s, { onReady: () => { msg.hidden = true }, onFail: (e) => { console.log('Gelände:', e && e.message); if (tv) tv.destroy(); simple() } })
+      tv = new Terrain3D(cg, co, fixes, a.vario, s, { style: styleNow(), onStyleFail: () => toast('Satellitenbild nicht verfügbar'), onReady: () => { msg.hidden = true }, onFail: (e) => { console.log('Gelände:', e && e.message); if (tv) tv.destroy(); simple() } })
       wire(tv, true)
     } catch (e) { simple() }
+    sat.onclick = async () => { if (!v || !v.setStyle) return toast('Nur mit Gelände möglich'); const n = v.getStyle() === 'sat' ? 'map' : 'sat'; await v.setStyle(n); if (v.getStyle() === n) { setStyleNow(n); sat.textContent = n === 'sat' ? 'Karte' : 'Satellit' } }
     play.onclick = () => { const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
     sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
     reset.onclick = () => v.resetView(); zi.onclick = () => v.zoomBy(1.25); zo.onclick = () => v.zoomBy(0.8)

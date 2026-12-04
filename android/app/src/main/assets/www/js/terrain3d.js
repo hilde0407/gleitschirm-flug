@@ -4,7 +4,10 @@
 (function () {
   'use strict'
   const DEM = (z, x, y) => 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + z + '/' + x + '/' + y + '.png'
-  const OSM = (z, x, y) => 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png'
+  const TEX = {
+    map: { url: (z, x, y) => 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png', attr: '© OpenStreetMap' },
+    sat: { url: (z, x, y) => 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + y + '/' + x, attr: 'Esri, Maxar, Earthstar' },
+  }
   const mx = (lon, z) => (lon + 180) / 360 * 2 ** z
   const my = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 2 ** z }
   const lonOf = (x, z) => x / 2 ** z * 360 - 180
@@ -33,7 +36,7 @@
     const lat0 = fixes[0].lat, lon0 = fixes[0].lon
     const ky = 111320, kx = 111320 * Math.cos(lat0 * Math.PI / 180)
     const pts = fixes.map((f) => [(f.lon - lon0) * kx, (f.lat - lat0) * ky, f.alt])
-    let dead = false, ready = false, W = 0, H = 0, dpr = 1
+    let dead = false, ready = false, W = 0, H = 0, dpr = 1, grid = null, style = (hooks.style && TEX[hooks.style]) ? hooks.style : 'map'
     let yaw = 0.6, pitch = 0.55, dist = 1, zoom = 1, zex = 1.5, pos = sum.takeoffIdx, playing = false, timer = null
     let gl, prog, buf, idxBuf, nIdx, tex, uMVP, uTex, heights = null, gx0, gy0, gw, gh, gN, minZ = 1e9, maxZ = -1e9
     let cx = 0, cy = 0, span = 1, baseR = 1000, midZ = 0
@@ -45,6 +48,38 @@
     a -= padLat; b += padLat; c -= padLon; d += padLon
 
     function size() { dpr = Math.min(window.devicePixelRatio || 1, 2); const r = canvas.getBoundingClientRect(); W = r.width; H = r.height; for (const k of [canvas, overlay]) { k.width = Math.round(W * dpr); k.height = Math.round(H * dpr) } if (gl) gl.viewport(0, 0, canvas.width, canvas.height) }
+
+    // Textur: Karte bzw. Satellitenbild eine Stufe feiner als das Höhenmodell, höchstens 6×6 Kacheln
+    async function loadTex(st) {
+      const { tx0, ty0, tw, th, zd } = grid
+      let zt = Math.min(zd + 1, 17)
+      while (zt > zd && (tw << (zt - zd)) * (th << (zt - zd)) > 36) zt--
+      const f = 2 ** (zt - zd), ttw = tw * f, tth = th * f
+      const tc = document.createElement('canvas'); tc.width = ttw * 256; tc.height = tth * 256
+      const tcx = tc.getContext('2d'); tcx.fillStyle = '#7a8f6a'; tcx.fillRect(0, 0, tc.width, tc.height)
+      let texOk = true
+      try { await Promise.all([...Array(ttw * tth)].map(async (_, k) => { const x = tx0 * f + k % ttw, y = ty0 * f + Math.floor(k / ttw); tcx.drawImage(await loadImg(TEX[st].url(zt, x, y)), (x - tx0 * f) * 256, (y - ty0 * f) * 256) })) } catch (e) { texOk = false }
+      return { tc, texOk }
+    }
+    function upload(tc, texOk) {
+      gl.bindTexture(gl.TEXTURE_2D, tex)
+      if (texOk) { try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tc) } catch (e) { texOk = false } }
+      if (!texOk) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([120, 140, 110, 255]))
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      gl.useProgram(prog); gl.uniform1f(gl.getUniformLocation(prog, 'hasTex'), texOk ? 1 : 0)
+      self.texOk = texOk
+      return texOk
+    }
+    /** Karte ↔ Satellit umschalten (Gelände bleibt). */
+    self.setStyle = async function (st) {
+      if (!ready || st === style || !TEX[st]) return
+      const r = await loadTex(st)
+      if (dead) return
+      if (!r.texOk) { if (hooks.onStyleFail) hooks.onStyleFail(st); return }
+      style = st; upload(r.tc, true); self.draw()
+    }
+    self.getStyle = () => style
 
     async function build() {
       // DEM-Zoom: höchstens 4×4 Kacheln
@@ -73,14 +108,8 @@
         verts[o] = (lon - lon0) * kx; verts[o + 1] = (lat - lat0) * ky; verts[o + 2] = h; verts[o + 3] = u; verts[o + 4] = v
       }
       heights = { hgt, gnx, gny, verts }
-      // Textur: OSM eine Stufe feiner als das Höhenmodell, höchstens 6×6 Kacheln
-      let zt = Math.min(zd + 1, 16)
-      while (zt > zd && (tw << (zt - zd)) * (th << (zt - zd)) > 36) zt--
-      const f = 2 ** (zt - zd), ttw = tw * f, tth = th * f
-      const tc = document.createElement('canvas'); tc.width = ttw * 256; tc.height = tth * 256
-      const tcx = tc.getContext('2d'); tcx.fillStyle = '#7a8f6a'; tcx.fillRect(0, 0, tc.width, tc.height)
-      let texOk = true
-      try { await Promise.all([...Array(ttw * tth)].map(async (_, k) => { const x = tx0 * f + k % ttw, y = ty0 * f + Math.floor(k / ttw); tcx.drawImage(await loadImg(OSM(zt, x, y)), (x - tx0 * f) * 256, (y - ty0 * f) * 256) })) } catch (e) { texOk = false }
+      grid = { tx0, ty0, tw, th, zd }
+      let { tc, texOk } = await loadTex(style)
       if (dead) return
       // Zentrum / Größe
       const ex = [verts[0], verts[(gnx - 1) * 5], verts[(gny - 1) * gnx * 5]], ey = [verts[1], verts[(gny - 1) * gnx * 5 + 1]]
@@ -116,17 +145,12 @@
       const idx = new Uint16Array((gnx - 1) * (gny - 1) * 6); let q = 0
       for (let j = 0; j < gny - 1; j++) for (let i = 0; i < gnx - 1; i++) { const p0 = j * gnx + i, p1 = p0 + 1, p2 = p0 + gnx, p3 = p2 + 1; idx[q++] = p0; idx[q++] = p2; idx[q++] = p1; idx[q++] = p1; idx[q++] = p2; idx[q++] = p3 }
       idxBuf = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); nIdx = idx.length
-      tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex)
-      if (texOk) { try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tc) } catch (e) { texOk = false } }
-      if (!texOk) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([120, 140, 110, 255]))
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-      gl.uniform1f(gl.getUniformLocation(prog, 'hasTex'), texOk ? 1 : 0)
+      tex = gl.createTexture(); texOk = upload(tc, texOk)
       gl.uniform1f(gl.getUniformLocation(prog, 'zf0'), minZ); gl.uniform1f(gl.getUniformLocation(prog, 'zf1'), maxZ + 1)
       gl.enable(gl.DEPTH_TEST)
       baseR = span * 1.6
       { let g = 0, t2 = 0, k = 0; for (let i = sum.takeoffIdx; i <= sum.landingIdx; i += 10) { g += groundAt(pts[i][0], pts[i][1]); t2 += pts[i][2]; k++ } midZ = (g + t2) / (2 * k) }
-      size(); ready = true; self.texOk = texOk
+      size(); ready = true
       if (hooks.onReady) hooks.onReady(texOk)
       self.draw()
     }
@@ -182,7 +206,7 @@
       const t = Math.round((fixes[end].t - fixes[sum.takeoffIdx].t) / 1000), gh2 = fixes[end].alt - groundAt(pts[end][0], pts[end][1])
       o.shadowColor = '#000'; o.shadowBlur = 4
       o.fillText(Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') + ' min   ' + Math.round(fixes[end].alt) + ' m   ' + (vario[end] >= 0 ? '+' : '') + vario[end].toFixed(1) + ' m/s   ' + Math.round(gh2) + ' m über Grund', 10, 20)
-      o.textAlign = 'right'; o.font = '10px sans-serif'; o.fillText('© OpenStreetMap · Höhen: AWS Terrain Tiles · ×' + zex.toFixed(1) + ' überhöht', W - 6, H - 6); o.shadowBlur = 0
+      o.textAlign = 'right'; o.font = '10px sans-serif'; o.fillText(TEX[style].attr + ' · Höhen: AWS Terrain Tiles · ×' + zex.toFixed(1) + ' überhöht', W - 6, H - 6); o.shadowBlur = 0
       if (self.onPos) self.onPos(end)
     }
     self.setPos = (p) => { pos = Math.max(sum.takeoffIdx, Math.min(n - 1, p)); self.draw() }

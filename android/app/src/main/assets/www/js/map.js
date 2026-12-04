@@ -3,15 +3,20 @@
   'use strict'
   const TS = 256
   const cache = new Map()
-  function tile(z, x, y, redraw) {
-    const k = z + '/' + x + '/' + y
+  const SRC = {
+    map: (z, x, y) => 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png',
+    sat: (z, x, y) => 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + y + '/' + x,
+  }
+  const ATTR = { map: '© OpenStreetMap', sat: 'Esri, Maxar, Earthstar' }
+  function tile(z, x, y, redraw, st) {
+    const k = st + '/' + z + '/' + x + '/' + y
     let e = cache.get(k)
     if (!e) {
       const img = new Image()
       e = { img, ok: false }
       img.onload = () => { e.ok = true; redraw() }
       img.onerror = () => { e.err = true }
-      img.src = 'https://tile.openstreetmap.org/' + k + '.png'
+      img.src = SRC[st](z, x, y)
       cache.set(k, e)
       if (cache.size > 400) cache.delete(cache.keys().next().value)
     }
@@ -24,7 +29,9 @@
 
   function TileMap(canvas, overlay) {
     const self = this
-    let lat = 47, lon = 11, z = 10
+    let lat = 47, lon = 11, z = 10, style = (function () { try { return localStorage.getItem('fb_style') === 'sat' ? 'sat' : 'map' } catch (e) { return 'map' } })()
+    self.setStyle = (s) => { style = s === 'sat' ? 'sat' : 'map'; try { localStorage.setItem('fb_style', style) } catch (e) { /* egal */ } self.draw() }
+    self.getStyle = () => style
     const ctx = canvas.getContext('2d')
     let W = 0, H = 0, dpr = 1
     function size() {
@@ -44,13 +51,13 @@
       const n = Math.pow(2, z)
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
         if (y < 0 || y >= n) continue
-        const e = tile(z, ((x % n) + n) % n, y, self.draw)
+        const e = tile(z, ((x % n) + n) % n, y, self.draw, style)
         if (e.ok) ctx.drawImage(e.img, W / 2 + x * TS - cx, H / 2 + y * TS - cy, TS, TS)
       }
-      ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(0, 0, W, H) // dunkler Schleier für Kontrast
+      if (style === 'map') { ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(0, 0, W, H) } // dunkler Schleier für Kontrast
       if (overlay) overlay(ctx, self)
       ctx.fillStyle = '#fffa'; ctx.font = '10px sans-serif'; ctx.textAlign = 'right'
-      ctx.fillText('© OpenStreetMap', W - 4, H - 4)
+      ctx.fillText(ATTR[style], W - 4, H - 4)
     }
     self.fit = function (pts, pad) {
       size()
