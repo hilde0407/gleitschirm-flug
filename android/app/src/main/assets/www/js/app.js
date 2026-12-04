@@ -59,6 +59,7 @@
     for (const f of files) {
       if (/\.zip$/i.test(f.name)) { try { out.push(...(await expand(await unzip(f.bytes)))) } catch (e) { toast('ZIP nicht lesbar: ' + f.name) } }
       else if (/\.(igc|gpx)$/i.test(f.name)) out.push(f)
+      else if (/\.json$/i.test(f.name)) out.push(f)
     }
     return out
   }
@@ -80,6 +81,9 @@
 
   async function importFiles(files) {
     files = await expand(files)
+    const js = files.filter((f) => /\.json$/i.test(f.name)); files = files.filter((f) => !/\.json$/i.test(f.name))
+    for (const f of js) await restoreBackup(textOf(f.bytes))
+    if (js.length && !files.length) return
     if (!files.length) { toast('Keine IGC- oder GPX-Dateien gefunden'); return }
     const groups = new Map() // Teildateien der Uhr (_p01, _p02 …) zusammenführen
     for (const f of files) { const k = f.name.replace(/_p\d+(?=\.[^.]+$)/i, ''); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f) }
@@ -150,6 +154,8 @@
     d.innerHTML = '<header id="top"><h1>Meine Touren</h1><button class="btn ghost sm" id="sclose">Schließen</button></header><div id="dbody"></div>'
     $('#sclose').onclick = closeSheet
     const b = $('#dbody')
+    const backup = el('<div class="card"><b>Sicherung</b><p class="dim">Alle Flüge und Einstellungen (Reisen, Gebiete, Heimat) in eine Datei sichern oder aus einer Sicherung wiederherstellen.</p><div class="row"><button class="btn ghost" id="bex">Sicherung speichern</button><button class="btn ghost" id="bim">Wiederherstellen</button></div></div>')
+    setTimeout(() => { b.appendChild(backup); $('#bex').onclick = exportBackup; $('#bim').onclick = pick }, 0)
     if (on) {
       b.innerHTML = '<div class="card"><b>Verbunden</b><div class="dim">' + esc(acc.base) + (acc.name ? ' · ' + esc(acc.name) : '') + '</div><p class="dim">Flüge, die deine Uhr mit der Sportart „Gleitschirm“ hochlädt, werden beim Start der App und mit „Jetzt abgleichen“ geholt.</p>' +
         '<div class="row"><button class="btn" id="msync">Jetzt abgleichen</button><button class="btn ghost" id="mout">Trennen</button></div></div>'
@@ -172,6 +178,31 @@
         } catch (e) { toast(e.message) }
       }
     }
+  }
+
+
+  // ---------- Sicherung ----------
+  const out = (name, mime, txt) => { const b64 = btoa(unescape(encodeURIComponent(txt))); if (window.Android && Android.saveFile) Android.saveFile(name, mime, b64); else { const a2 = document.createElement('a'); a2.href = 'data:' + mime + ';base64,' + b64; a2.download = name; a2.click() } }
+  function exportBackup() {
+    const data = { format: 'flugbuch-sicherung', version: 1, created: new Date().toISOString(), flights: mem, settings: SET(), cells: cells(), deleted: stones() }
+    out('Flugbuch-Sicherung-' + new Date().toISOString().slice(0, 10) + '.json', 'application/json', JSON.stringify(data))
+    toast('Sicherung mit ' + mem.length + ' Flügen erstellt')
+  }
+  /** Sicherung einlesen: fehlende Flüge werden ergänzt, vorhandene bleiben; Einstellungen nur, wenn hier noch keine vorhanden sind. */
+  async function restoreBackup(text) {
+    let d; try { d = JSON.parse(text) } catch (e) { d = null }
+    if (!d || d.format !== 'flugbuch-sicherung' || !Array.isArray(d.flights)) { toast('Das ist keine Flugbuch-Sicherung'); return }
+    let added = 0
+    for (const r of d.flights) {
+      if (!r || !r.summary || !Array.isArray(r.fixes) || mem.some((m) => m.id === r.id || Math.abs(m.summary.takeoffTimeMs - r.summary.takeoffTimeMs) < 30000)) continue
+      await save(r); mem.push(r); added++
+    }
+    mem.sort((a, b) => b.summary.takeoffTimeMs - a.summary.takeoffTimeMs)
+    if (d.settings && !Object.keys(SET()).length) jset('fb_set', d.settings)
+    else if (d.settings) setSet((s) => { s.areas = Object.assign({}, d.settings.areas || {}, s.areas || {}); s.trips = (s.trips || []).concat((d.settings.trips || []).filter((t) => !(s.trips || []).some((x) => x.id === t.id))); s.tripNames = Object.assign({}, d.settings.tripNames || {}, s.tripNames || {}); s.hidden = Object.assign({}, d.settings.hidden || {}, s.hidden || {}); if (!s.home && d.settings.home) s.home = d.settings.home })
+    jset('fb_cells', Object.assign({}, d.cells || {}, cells()))
+    jset('fb_del', stones().concat((d.deleted || []).filter((s) => !stones().some((x) => x.mt === s.mt && x.t === s.t))).slice(-3000))
+    toast(added + ' Flüge aus der Sicherung übernommen'); render()
   }
 
   // ---------- Einstellungen, Gruppen, Löschen ----------
