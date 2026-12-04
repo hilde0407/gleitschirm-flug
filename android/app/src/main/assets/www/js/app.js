@@ -328,19 +328,39 @@
 
   function tab3d(body) {
     const { fixes, a } = cur, s = a.summary
-    const cv = el('<canvas class="v3"></canvas>'); body.appendChild(cv)
-    const v = new View3D(cv, fixes, a.vario, s); cur.v3 = v
-    const row = el('<div class="row" style="margin-top:8px"></div>')
-    const play = el('<button class="btn sm">▶ Abspielen</button>'), reset = el('<button class="btn ghost sm">Ansicht</button>'), zi = el('<button class="btn ghost sm">＋</button>'), zo = el('<button class="btn ghost sm">－</button>')
-    row.append(play, reset, zi, zo); body.appendChild(row)
+    const wrap = el('<div style="position:relative"><canvas class="v3" id="v3g"></canvas><canvas class="v3" id="v3o" style="position:absolute;left:0;top:0;background:none"></canvas><div id="v3msg" class="dim" style="position:absolute;left:12px;top:30px;font-size:13px">Gelände wird geladen …</div></div>')
+    body.appendChild(wrap)
+    const cg = $('#v3g', wrap), co = $('#v3o', wrap), msg = $('#v3msg', wrap)
+    const row = el('<div class="row" style="margin-top:8px;flex-wrap:wrap"></div>')
+    const play = el('<button class="btn sm">▶ Abspielen</button>'), reset = el('<button class="btn ghost sm">Ansicht</button>'), zi = el('<button class="btn ghost sm">＋</button>'), zo = el('<button class="btn ghost sm">－</button>'), hi = el('<button class="btn ghost sm">Höhe ↑</button>'), lo = el('<button class="btn ghost sm">Höhe ↓</button>')
+    row.append(play, reset, zi, zo, hi, lo); body.appendChild(row)
     const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl)
-    body.appendChild(el('<div class="dim" style="font-size:12px">Ziehen = drehen und neigen · Regler = Zeitpunkt · Farbe: grün steigt, rot sinkt stark</div>'))
+    const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen und neigen · zwei Finger = zoomen · Regler = Zeitpunkt · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
+    let v = null, token = cur
+    const wire = (view, terrain) => {
+      cur.v3 = view
+      hi.style.display = lo.style.display = terrain ? '' : 'none'
+      view.onStop = () => (play.textContent = '▶ Abspielen')
+      view.onPos = (p) => { sl.value = p }
+      v = view
+    }
+    function simple() { // ohne Netz oder ohne WebGL: einfache 3D-Ansicht
+      if (cur !== token || cur.tab !== 'd3') return
+      co.style.display = 'none'
+      const ng = document.createElement('canvas'); ng.className = 'v3'; cg.replaceWith(ng)
+      const sv = new View3D(ng, fixes, a.vario, s); wire(sv, false); sv.resize(); msg.textContent = 'Kein Gelände verfügbar – einfache Ansicht'
+      setTimeout(() => (msg.hidden = true), 2500)
+    }
+    let tv = null
+    try {
+      tv = new Terrain3D(cg, co, fixes, a.vario, s, { onReady: () => { msg.hidden = true }, onFail: (e) => { console.log('Gelände:', e && e.message); if (tv) tv.destroy(); simple() } })
+      wire(tv, true)
+    } catch (e) { simple() }
     play.onclick = () => { const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
-    v.onStop = () => (play.textContent = '▶ Abspielen')
-    v.onPos = (p) => { sl.value = p }
     sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
     reset.onclick = () => v.resetView(); zi.onclick = () => v.zoomBy(1.25); zo.onclick = () => v.zoomBy(0.8)
-    requestAnimationFrame(() => v.resize())
+    hi.onclick = () => v.exaggerate && v.exaggerate(1.3); lo.onclick = () => v.exaggerate && v.exaggerate(1 / 1.3)
+    requestAnimationFrame(() => v && v.resize())
   }
 
   function tabInfo(body) {
