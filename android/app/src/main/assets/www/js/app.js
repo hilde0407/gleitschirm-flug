@@ -288,13 +288,34 @@
   const chipRow = (items, cur2, cb) => { const d = el('<div class="chips"></div>'); for (const [k, l] of items) { const b = el('<button class="chip' + (String(k) === String(cur2) ? ' on' : '') + '">' + esc(l) + '</button>'); b.onclick = () => cb(k); d.appendChild(b) } return d }
   const sumLine = (s) => s.flights + ' Flug' + (s.flights === 1 ? '' : 'e') + ' · ' + num(s.hours, 1) + ' h · ' + num(s.km, 0) + ' km'
 
-  function flightCard(r) {
+  function flightCard(r, swipe) {
     const s = r.summary, ar = areaName(r)
     const c = el('<div class="card fl"><div class="row sp"><span class="t">' + (selMode ? '<span style="margin-right:8px">' + (sel.has(r.id) ? '☑' : '☐') + '</span>' : '') + esc(r.site || 'Ohne Ort') + '</span><span class="dim">' + fmtDate(s.takeoffTimeMs) + ' ' + fmtTime(s.takeoffTimeMs) + '</span></div>' +
       '<div class="row sp dim"><span>' + fmtDur(s.durationS) + ' · ' + km(s.trackLengthM) + ' · max ' + Math.round(s.maxAlt) + ' m</span><span>' + s.thermalCount + ' Thermik' + (s.thermalCount === 1 ? '' : 'en') + '</span></div>' +
       (ar || r.glider ? '<div class="dim">' + esc([ar, r.glider].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>')
-    c.onclick = () => { if (selMode) { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); render() } else openDetail(r.id) }
-    return c
+    c.onclick = () => { if (c._sw) { c._sw = false; return } if (selMode) { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); render() } else openDetail(r.id) }
+    if (!swipe || selMode) return c
+    // Nach links wischen = löschen (mit Rückfrage)
+    const w = el('<div class="swrap"><div class="swbg">Löschen</div></div>'); w.appendChild(c)
+    let sx = 0, sy = 0, dx = 0, down = false, moved = false
+    c.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; dx = 0; down = true; moved = false; c.style.transition = 'none' })
+    c.addEventListener('pointermove', (e) => {
+      if (!down) return
+      const x = e.clientX - sx, y = e.clientY - sy
+      if (!moved && Math.abs(x) > 12 && Math.abs(x) > Math.abs(y) * 1.5) { moved = true; try { c.setPointerCapture(e.pointerId) } catch (er) { /* egal */ } }
+      if (moved) { dx = Math.min(0, x); c.style.transform = 'translateX(' + dx + 'px)' }
+    })
+    const end = async () => {
+      if (!down) return
+      down = false; c.style.transition = ''
+      if (moved) { c._sw = true; setTimeout(() => { c._sw = false }, 80) }
+      if (moved && dx < -110) {
+        c.style.transform = 'translateX(-100%)'
+        if (await ask('Diesen Flug löschen? Beim Abgleich mit Meine Touren kommt er nicht zurück.', 'Löschen', true)) { await deleteFlights([r]); toast('Gelöscht'); render() } else c.style.transform = ''
+      } else c.style.transform = ''
+    }
+    c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end)
+    return w
   }
 
   function viewFlights(v) {
@@ -308,7 +329,7 @@
     if (!list.length) { v.appendChild(el('<div class="empty">Nichts gefunden.</div>')); return }
     for (const g of FBGroups.group(list, listGroup, ctx())) {
       if (g.title) v.appendChild(el('<div class="gh"><b>' + esc(g.title) + '</b><span class="dim">' + sumLine(g.sum) + '</span></div>'))
-      for (const r of g.items) v.appendChild(flightCard(r))
+      for (const r of g.items) v.appendChild(flightCard(r, true))
     }
     if (selMode) {
       const bar = el('<div class="selbar"><span>' + sel.size + ' gewählt</span><button class="btn ghost sm" id="sall">Alle</button><button class="btn ghost sm" id="sset">Ort/Gebiet</button><button class="btn sm" id="sdel" style="background:var(--down);color:#fff">Löschen</button></div>')

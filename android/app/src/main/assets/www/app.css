@@ -38,3 +38,7 @@ input[type=range]{padding:0;margin:6px 0}
 .modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:20;padding:20px}.modal .card{width:100%;max-width:420px;margin:0}
 .selbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--card2)}.selbar span{flex:1}
 #tabs button{font-size:13px}
+
+.swrap{position:relative;margin-bottom:10px;border-radius:14px;overflow:hidden;background:var(--down)}
+.swbg{position:absolute;right:18px;top:50%;transform:translateY(-50%);color:#fff;font-weight:700}
+.swrap .card{margin-bottom:0;position:relative;touch-action:pan-y;transition:transform .2s}
