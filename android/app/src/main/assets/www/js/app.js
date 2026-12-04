@@ -63,6 +63,21 @@
     return out
   }
 
+  /** Fixes auswerten und speichern. extra: z. B. {mtId, site}. Gibt 'added' | 'dup' | 'bad' zurück. */
+  async function addFlight(name, fixes, extra) {
+    if (fixes.length < 20) return 'bad'
+    const a = FBCore.analyze(fixes), sum = a.summary
+    if (mem.some((r) => Math.abs(r.summary.takeoffTimeMs - sum.takeoffTimeMs) < 30000)) return 'dup'
+    const rec = Object.assign({
+      id: 'f' + sum.takeoffTimeMs, name,
+      fixes: fixes.map((f) => [f.t, +f.lat.toFixed(6), +f.lon.toFixed(6), Math.round(f.alt * 10) / 10]),
+      summary: sum, thermals: a.thermals, glides: a.glides,
+      site: FBCore.nearestSite(mem, sum.takeoffLat, sum.takeoffLon, 300) || '', glider: lastGlider(), note: '',
+    }, extra || {})
+    await save(rec); mem.push(rec)
+    return 'added'
+  }
+
   async function importFiles(files) {
     files = await expand(files)
     if (!files.length) { toast('Keine IGC- oder GPX-Dateien gefunden'); return }
@@ -72,17 +87,8 @@
     for (const [name, list] of groups) {
       try {
         const parsed = list.sort((a, b) => (a.name < b.name ? -1 : 1)).map((f) => FBCore.parseAny(textOf(f.bytes)))
-        const fixes = FBCore.mergeFixes(parsed)
-        if (fixes.length < 20) { bad++; continue }
-        const a = FBCore.analyze(fixes), sum = a.summary
-        if (mem.some((r) => Math.abs(r.summary.takeoffTimeMs - sum.takeoffTimeMs) < 30000)) { dup++; continue }
-        const rec = {
-          id: 'f' + sum.takeoffTimeMs, name: name.replace(/\.[^.]+$/, ''),
-          fixes: fixes.map((f) => [f.t, +f.lat.toFixed(6), +f.lon.toFixed(6), Math.round(f.alt * 10) / 10]),
-          summary: sum, thermals: a.thermals, glides: a.glides,
-          site: FBCore.nearestSite(mem, sum.takeoffLat, sum.takeoffLon, 300) || '', glider: lastGlider(), note: '',
-        }
-        await save(rec); mem.push(rec); added++
+        const r = await addFlight(name.replace(/\.[^.]+$/, ''), FBCore.mergeFixes(parsed), {})
+        if (r === 'added') added++; else if (r === 'dup') dup++; else bad++
       } catch (e) { bad++ }
     }
     mem.sort((a, b) => b.summary.takeoffTimeMs - a.summary.takeoffTimeMs)
@@ -94,6 +100,80 @@
 
   const toFixes = (r) => r.fixes.map((a) => ({ t: a[0], lat: a[1], lon: a[2], alt: a[3], gpsAlt: a[3] }))
 
+
+  // ---------- Meine Touren ----------
+  const pend = new Map(); let hid = 0
+  window.nativeHttp = (id, res) => { const f = pend.get(id); if (f) { pend.delete(id); f(JSON.parse(res)) } }
+  const http = (q) => new Promise((resolve, reject) => {
+    if (window.Android && Android.http) {
+      const id = 'h' + (++hid)
+      pend.set(id, (r) => (r.error ? reject(new Error(r.error)) : resolve(r)))
+      Android.http(id, JSON.stringify(q))
+    } else {
+      fetch(q.url, { method: q.method, headers: q.headers, body: q.body, credentials: 'omit' }).then(async (r) => { const h = {}; r.headers.forEach((v, k) => (h[k] = v)); resolve({ status: r.status, headers: h, body: await r.text() }) }, reject)
+    }
+  })
+  const getAcc = () => { try { return JSON.parse(localStorage.getItem('fb_mt') || 'null') } catch (e) { return null } }
+  const setAcc = (a) => { try { a ? localStorage.setItem('fb_mt', JSON.stringify(a)) : localStorage.removeItem('fb_mt') } catch (e) { /* egal */ } }
+  let syncing = false
+
+  /** Neue Gleitschirm-Flüge von Meine Touren holen. silent: nur melden, wenn etwas kam oder ein Fehler. */
+  async function syncMT(silent) {
+    const acc = getAcc(); if (!acc || syncing) return
+    syncing = true
+    try {
+      const list = (await FBMT.flights(http, acc)).sort((a, b) => a.start_ts - b.start_ts)
+      const known = new Set(mem.map((r) => r.mtId).filter(Boolean))
+      let added = 0, dup = 0
+      for (const t of list) {
+        const id = String(t.id)
+        if (known.has(id)) continue
+        const text = await FBMT.gpx(http, acc, id)
+        if (text == null) continue
+        const r = await addFlight(String(t.name || 'Flug').slice(0, 80), FBCore.parseGpx(text).fixes, { mtId: id })
+        if (r === 'added') added++; else if (r === 'dup') { dup++; const m = mem.find((x) => Math.abs(x.summary.takeoffTimeMs - t.start_ts * 1000) < 30000); if (m && !m.mtId) { m.mtId = id; await save(m) } }
+      }
+      mem.sort((a, b) => b.summary.takeoffTimeMs - a.summary.takeoffTimeMs)
+      if (added || !silent) toast(added ? added + ' neue' + (added === 1 ? 'r Flug' : ' Flüge') + ' von Meine Touren' : 'Keine neuen Flüge')
+      if (added && !cur) render()
+    } catch (e) {
+      if (e.relogin) { setAcc({ base: acc.base, name: acc.name }) }
+      toast(e.message)
+    } finally { syncing = false }
+  }
+
+  let sheetOpen = false
+  function closeSheet() { sheetOpen = false; $('#detail').hidden = true; render() }
+  function openMT(msg) {
+    const acc = getAcc(), d = $('#detail'); sheetOpen = true; d.hidden = false
+    const on = acc && acc.token !== undefined && (acc.token || acc.open)
+    d.innerHTML = '<header id="top"><h1>Meine Touren</h1><button class="btn ghost sm" id="sclose">Schließen</button></header><div id="dbody"></div>'
+    $('#sclose').onclick = closeSheet
+    const b = $('#dbody')
+    if (on) {
+      b.innerHTML = '<div class="card"><b>Verbunden</b><div class="dim">' + esc(acc.base) + (acc.name ? ' · ' + esc(acc.name) : '') + '</div><p class="dim">Flüge, die deine Uhr mit der Sportart „Gleitschirm“ hochlädt, werden beim Start der App und mit „Jetzt abgleichen“ geholt.</p>' +
+        '<div class="row"><button class="btn" id="msync">Jetzt abgleichen</button><button class="btn ghost" id="mout">Trennen</button></div></div>'
+      $('#msync').onclick = async () => { await syncMT(false) }
+      $('#mout').onclick = async () => { await FBMT.logout(http, acc); setAcc(null); openMT() }
+    } else {
+      b.innerHTML = '<div class="card">' + (msg ? '<div style="color:var(--down);margin-bottom:8px">' + esc(msg) + '</div>' : '') +
+        '<label>Adresse von Meine Touren</label><input id="mbase" placeholder="https://meine-touren.example.ts.net" value="' + esc(acc ? acc.base : '') + '" autocapitalize="off">' +
+        '<label>Name</label><input id="mname" value="' + esc(acc ? acc.name : '') + '" autocapitalize="off">' +
+        '<label>Passwort</label><input id="mpw" type="password"><div id="m2" hidden><label>Code aus der Authenticator-App</label><input id="mcode" inputmode="numeric"></div>' +
+        '<button class="btn" id="mgo">Anmelden</button><p class="dim">Das Passwort wird nicht gespeichert, nur der Sitzungsschlüssel.</p></div>'
+      let tk = null
+      $('#mgo').onclick = async () => {
+        try {
+          let r
+          if (tk) r = await FBMT.login2fa(http, tk.base, tk.ticket, $('#mcode').value)
+          else r = await FBMT.login(http, $('#mbase').value, $('#mname').value, $('#mpw').value)
+          if (r.need2fa) { tk = r; $('#m2').hidden = false; toast('Bitte den Code eingeben'); return }
+          setAcc(r); openMT(); syncMT(false)
+        } catch (e) { toast(e.message) }
+      }
+    }
+  }
+
   // ---------- Ansichten ----------
   let tab = 'flights', statGroup = 'year', statYear = 'all', placeSel = null, placeMap = null
   const recs = () => mem.map((r) => ({ summary: r.summary, site: r.site, glider: r.glider, id: r.id }))
@@ -102,7 +182,8 @@
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab))
     $('#title').textContent = { flights: 'Flüge', stats: 'Statistik', places: 'Orte' }[tab]
     const tb = $('#topbtns'); tb.innerHTML = ''
-    const imp = el('<button class="btn sm">+ Import</button>'); imp.onclick = pick; tb.appendChild(imp)
+    const imp = el('<button class="btn sm">+ Import</button>'); imp.onclick = pick
+    const cl = el('<button class="btn ghost sm">☁</button>'); cl.onclick = () => openMT(); tb.append(cl, imp)
     const v = $('#view'); v.innerHTML = ''
     if (placeMap) placeMap = null
     ;({ flights: viewFlights, stats: viewStats, places: viewPlaces })[tab](v)
@@ -193,7 +274,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (cur) { closeDetail(); return true } return false }
+  window.onBack = () => { if (sheetOpen) { closeSheet(); return true } if (cur) { closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }
@@ -291,5 +372,5 @@
 
   // ---------- Start ----------
   document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; render() }))
-  open().then(loadAll).then(render).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
+  open().then(loadAll).then(() => { render(); syncMT(true) }).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
 })()

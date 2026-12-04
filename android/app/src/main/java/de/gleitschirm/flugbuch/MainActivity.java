@@ -21,7 +21,13 @@ import android.widget.Toast;
 
 import androidx.webkit.WebViewAssetLoader;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Iterator;
+import java.util.Map;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -221,6 +227,52 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String version() {
             return "0.1.0";
+        }
+
+
+        /** HTTP-Aufruf für „Meine Touren“. req = JSON {url, method, headers, body}; Antwort kommt später als window.nativeHttp(id, JSON {status, headers, body}). */
+        @JavascriptInterface
+        public void http(final String id, final String req) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject out = new JSONObject();
+                    try {
+                        JSONObject q = new JSONObject(req);
+                        HttpURLConnection c = (HttpURLConnection) new URL(q.getString("url")).openConnection();
+                        c.setConnectTimeout(15000);
+                        c.setReadTimeout(60000);
+                        c.setRequestMethod(q.optString("method", "GET"));
+                        JSONObject h = q.optJSONObject("headers");
+                        if (h != null) for (Iterator<String> it = h.keys(); it.hasNext(); ) { String k = it.next(); c.setRequestProperty(k, h.getString(k)); }
+                        String body = q.optString("body", null);
+                        if (body != null) {
+                            c.setDoOutput(true);
+                            try (OutputStream o = c.getOutputStream()) { o.write(body.getBytes("UTF-8")); }
+                        }
+                        int code = c.getResponseCode();
+                        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                        if (in != null) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); if (bo.size() > MAX_BYTES) throw new Exception("zu groß"); }
+                            in.close();
+                        }
+                        JSONObject hs = new JSONObject();
+                        for (Map.Entry<String, java.util.List<String>> e : c.getHeaderFields().entrySet()) {
+                            if (e.getKey() != null) hs.put(e.getKey().toLowerCase(), android.text.TextUtils.join(", ", e.getValue()));
+                        }
+                        out.put("status", code);
+                        out.put("headers", hs);
+                        out.put("body", bo.toString("UTF-8"));
+                    } catch (Exception e) {
+                        try { out.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
+                    }
+                    final String js = "window.nativeHttp&&window.nativeHttp(" + quote(id) + "," + quote(out.toString()) + ")";
+                    runOnUiThread(new Runnable() { @Override public void run() { web.evaluateJavascript(js, null); } });
+                }
+            }).start();
         }
 
         /** Datei speichern: der Benutzer wählt Ort und Namen (Systemdialog). */
