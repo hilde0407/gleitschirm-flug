@@ -1,0 +1,247 @@
+package de.gleitschirm.flugbuch;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.view.View;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import androidx.webkit.WebViewAssetLoader;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Hülle um die Web-Oberfläche (assets/www). Die App besteht aus HTML/JavaScript;
+ * Java liefert nur: Dateiauswahl, Dateien aus „Öffnen mit“ und „Teilen“, Speichern von Dateien, Zurück-Taste.
+ */
+public class MainActivity extends Activity {
+    private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html";
+    private static final int REQ_PICK = 1;
+    private static final int REQ_SAVE = 2;
+    private static final long MAX_BYTES = 60L * 1024 * 1024;
+
+    private WebView web;
+    private ValueCallback<Uri[]> chooser;
+    private boolean pageReady = false;
+    private final List<String[]> queue = new ArrayList<>(); // {Name, Base64} von außen geöffneter Dateien
+    private byte[] saveBytes;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        web = new WebView(this);
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+
+        final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return loader.shouldInterceptRequest(request.getUrl());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri u = request.getUrl();
+                if ("appassets.androidplatform.net".equals(u.getHost())) return false;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (ActivityNotFoundException e) {
+                    // kein Browser: ignorieren
+                }
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                deliverQueue();
+            }
+        });
+
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (chooser != null) chooser.onReceiveValue(null);
+                chooser = cb;
+                try {
+                    startActivityForResult(params.createIntent(), REQ_PICK);
+                } catch (ActivityNotFoundException e) {
+                    chooser = null;
+                    return false;
+                }
+                return true;
+            }
+        });
+
+        web.addJavascriptInterface(new Bridge(), "Android");
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.loadUrl(HOME);
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void handleIntent(Intent in) {
+        if (in == null) return;
+        String a = in.getAction();
+        List<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_VIEW.equals(a) && in.getData() != null) {
+            uris.add(in.getData());
+        } else if (Intent.ACTION_SEND.equals(a)) {
+            Uri u = in.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) uris.add(u);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(a)) {
+            ArrayList<Uri> l = in.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (l != null) uris.addAll(l);
+        }
+        for (Uri u : uris) {
+            try {
+                byte[] b = readAll(u);
+                queue.add(new String[]{nameOf(u), Base64.encodeToString(b, Base64.NO_WRAP)});
+            } catch (Exception e) {
+                Toast.makeText(this, "Datei nicht lesbar", Toast.LENGTH_LONG).show();
+            }
+        }
+        in.setAction(null);
+        deliverQueue();
+    }
+
+    private void deliverQueue() {
+        if (!pageReady) return;
+        for (String[] f : queue) {
+            String js = "window.nativeFile&&window.nativeFile(" + quote(f[0]) + "," + quote(f[1]) + ")";
+            web.evaluateJavascript(js, null);
+        }
+        queue.clear();
+    }
+
+    private static String quote(String s) {
+        StringBuilder b = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') b.append('\\').append(c);
+            else if (c == '\n') b.append("\\n");
+            else if (c == '\r') b.append("\\r");
+            else if (c < 0x20) b.append(' ');
+            else b.append(c);
+        }
+        return b.append('"').toString();
+    }
+
+    private String nameOf(Uri u) {
+        String n = null;
+        if ("content".equals(u.getScheme())) {
+            try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst()) n = c.getString(0);
+            } catch (Exception ignored) {
+            }
+        }
+        if (n == null) n = u.getLastPathSegment();
+        return n == null ? "datei" : n;
+    }
+
+    private byte[] readAll(Uri u) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(u)) {
+            if (in == null) throw new Exception("leer");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > MAX_BYTES) throw new Exception("zu groß");
+            }
+            return out.toByteArray();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_PICK) {
+            if (chooser != null) {
+                chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                chooser = null;
+            }
+        } else if (req == REQ_SAVE) {
+            if (res == RESULT_OK && data != null && data.getData() != null && saveBytes != null) {
+                try (OutputStream o = getContentResolver().openOutputStream(data.getData())) {
+                    o.write(saveBytes);
+                    Toast.makeText(this, "Gespeichert", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    Toast.makeText(this, "Speichern fehlgeschlagen", Toast.LENGTH_LONG).show();
+                }
+            }
+            saveBytes = null;
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("(window.onBack&&window.onBack())?'1':'0'", new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String v) {
+                if (v == null || !v.contains("1")) finish();
+            }
+        });
+    }
+
+    /** Von JavaScript aufrufbar als window.Android.* */
+    private class Bridge {
+        @JavascriptInterface
+        public String version() {
+            return "0.1.0";
+        }
+
+        /** Datei speichern: der Benutzer wählt Ort und Namen (Systemdialog). */
+        @JavascriptInterface
+        public void saveFile(final String name, final String mime, final String base64) {
+            final byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    saveBytes = bytes;
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
+                    i.putExtra(Intent.EXTRA_TITLE, name);
+                    try {
+                        startActivityForResult(i, REQ_SAVE);
+                    } catch (ActivityNotFoundException e) {
+                        Toast.makeText(MainActivity.this, "Kein Dateimanager gefunden", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        }
+    }
+}
