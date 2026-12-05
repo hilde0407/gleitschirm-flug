@@ -302,12 +302,14 @@
   }
 
   // Nächster bereits benannter Startplatz innerhalb maxM Metern (aus früheren Flügen)
-  function nearestSite(records, lat, lon, maxM) {
+  function nearestSite(records, lat, lon, maxM, kind) {
+    const land = kind === 'landing'
     let best = null, bd = maxM == null ? 300 : maxM
     for (const r of records) {
-      if (!r.site) continue
-      const d = distanceM(lat, lon, r.summary.takeoffLat, r.summary.takeoffLon)
-      if (d <= bd && (best === null || d < bd)) { bd = d; best = r.site }
+      const nm = land ? r.landing : r.site
+      if (!nm) continue
+      const d = land ? distanceM(lat, lon, r.summary.landingLat, r.summary.landingLon) : distanceM(lat, lon, r.summary.takeoffLat, r.summary.takeoffLon)
+      if (d <= bd && (best === null || d < bd)) { bd = d; best = nm }
     }
     return best
   }

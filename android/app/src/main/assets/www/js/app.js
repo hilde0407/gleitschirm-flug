@@ -78,7 +78,7 @@
       id: 'f' + sum.takeoffTimeMs, name,
       fixes: fixes.map((f) => [f.t, +f.lat.toFixed(6), +f.lon.toFixed(6), Math.round(f.alt * 10) / 10]),
       summary: sum, thermals: a.thermals, glides: a.glides, soaring: a.soaring,
-      site: FBCore.nearestSite(mem, sum.takeoffLat, sum.takeoffLon, 300) || '', glider: lastGlider(), note: '',
+      site: FBCore.nearestSite(mem, sum.takeoffLat, sum.takeoffLon, 300) || '', landing: FBCore.nearestSite(mem, sum.landingLat, sum.landingLon, 300, 'landing') || '', glider: lastGlider(), note: '',
     }, extra || {})
     await save(rec); mem.push(rec)
     return 'added'
@@ -105,6 +105,15 @@
     mem.sort((a, b) => b.summary.takeoffTimeMs - a.summary.takeoffTimeMs)
     toast(added + ' importiert' + (dup ? ', ' + dup + ' schon vorhanden' : '') + (bad ? ', ' + bad + ' nicht lesbar' : ''))
     render()
+  }
+  /** Landeplatz benennen; unbenannte Flüge, die in 300 m Umkreis landeten, bekommen ihn gleich mit. */
+  async function nameLanding(r, name) {
+    r.landing = name; await save(r); let k = 1
+    if (name) for (const o of mem) {
+      if (o === r || o.landing) continue
+      if (FBCore.distanceM(r.summary.landingLat, r.summary.landingLon, o.summary.landingLat, o.summary.landingLon) <= 300) { o.landing = name; await save(o); k++ }
+    }
+    return k
   }
   const lastGlider = () => (mem.find((r) => r.glider) || {}).glider || ''
   window.nativeFile = (name, b64) => { importFiles([{ name, bytes: b64ToBytes(b64) }]) }
@@ -299,7 +308,7 @@
     const s = r.summary, ar = areaName(r)
     const c = el('<div class="card fl"><div class="row sp"><span class="t">' + (selMode ? '<span style="margin-right:8px">' + (sel.has(r.id) ? '☑' : '☐') + '</span>' : '') + esc(r.site || 'Ohne Ort') + '</span><span class="dim">' + fmtDate(s.takeoffTimeMs) + ' ' + fmtTime(s.takeoffTimeMs) + '</span></div>' +
       '<div class="row sp dim"><span>' + fmtDur(s.durationS) + ' · ' + km(s.trackLengthM) + ' · max ' + Math.round(s.maxAlt) + ' m</span><span>' + s.thermalCount + ' Thermik' + (s.thermalCount === 1 ? '' : 'en') + '</span></div>' +
-      (ar || r.glider ? '<div class="dim">' + esc([ar, r.glider].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>')
+      (ar || r.glider || r.landing ? '<div class="dim">' + esc([ar, r.glider, r.landing ? 'Landung: ' + r.landing : ''].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>')
     c.onclick = () => { if (c._sw) { c._sw = false; return } if (selMode) { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); render() } else openDetail(r.id) }
     if (!swipe || selMode) return c
     // Nach links wischen = löschen (mit Rückfrage)
@@ -345,9 +354,9 @@
       $('#sset').onclick = async () => {
         if (!sel.size) return toast('Erst Flüge auswählen')
         const sites = [...new Set(mem.map((x) => x.site).filter(Boolean))]
-        const o = await form(sel.size + ' Flüge ändern', [{ id: 'site', label: 'Startplatz (leer = nicht ändern)', list: sites }, { id: 'glider', label: 'Schirm (leer = nicht ändern)', list: [...new Set(mem.map((x) => x.glider).filter(Boolean))] }, { id: 'area', label: 'Fluggebiet des Startplatzes (leer = nicht ändern)', list: [...new Set(Object.values(SET().areas || {}))] }], 'Übernehmen')
+        const o = await form(sel.size + ' Flüge ändern', [{ id: 'site', label: 'Startplatz (leer = nicht ändern)', list: sites }, { id: 'landing', label: 'Landeplatz (leer = nicht ändern)', list: [...new Set(mem.map((x) => x.landing).filter(Boolean))] }, { id: 'glider', label: 'Schirm (leer = nicht ändern)', list: [...new Set(mem.map((x) => x.glider).filter(Boolean))] }, { id: 'area', label: 'Fluggebiet des Startplatzes (leer = nicht ändern)', list: [...new Set(Object.values(SET().areas || {}))] }], 'Übernehmen')
         if (!o) return
-        for (const r of mem.filter((x) => sel.has(x.id))) { if (o.site) r.site = o.site; if (o.glider) r.glider = o.glider; if (o.area && (r.site || o.site)) setAreaForSite(r.site, o.area); await save(r) }
+        for (const r of mem.filter((x) => sel.has(x.id))) { if (o.site) r.site = o.site; if (o.glider) r.glider = o.glider; if (o.landing) r.landing = o.landing; if (o.area && (r.site || o.site)) setAreaForSite(r.site, o.area); await save(r) }
         toast('Geändert'); sel.clear(); render()
       }
       $('#sdel').onclick = async () => {
@@ -430,10 +439,20 @@
   // ----- Orte / Gebiete -----
   function viewPlaces(v) {
     if (!mem.length) { v.innerHTML = '<div class="empty">Noch keine Flüge.</div>'; return }
-    v.appendChild(chipRow([['site', 'Startplätze'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
-    const sites = new Map(), none = placeMode === 'area' ? 'Ohne Gebiet' : 'Ohne Ort'
-    for (const r of mem) { const k = (placeMode === 'area' ? areaName(r) : r.site) || none; if (!sites.has(k)) sites.set(k, { name: k, list: [] }); sites.get(k).list.push(r) }
-    const items = [...sites.values()].map((s) => ({ ...s, lat: s.list.reduce((a, r) => a + r.summary.takeoffLat, 0) / s.list.length, lon: s.list.reduce((a, r) => a + r.summary.takeoffLon, 0) / s.list.length }))
+    v.appendChild(chipRow([['site', 'Startplätze'], ['landing', 'Landeplätze'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
+    const land = placeMode === 'landing', sites = new Map(), none = placeMode === 'area' ? 'Ohne Gebiet' : 'Ohne Ort'
+    const pl = (r) => (land ? [r.summary.landingLat, r.summary.landingLon] : [r.summary.takeoffLat, r.summary.takeoffLon])
+    const unnamed = [] // Landungen ohne Namen: in Gruppen innerhalb von 300 m zusammenfassen
+    for (const r of mem) {
+      if (land && !r.landing) {
+        const g = unnamed.find((u) => FBCore.distanceM(u.lat, u.lon, r.summary.landingLat, r.summary.landingLon) <= 300)
+        if (g) g.list.push(r); else unnamed.push({ name: 'Unbenannt ' + (unnamed.length + 1), unnamed: true, list: [r], lat: r.summary.landingLat, lon: r.summary.landingLon })
+        continue
+      }
+      const k = (land ? r.landing : placeMode === 'area' ? areaName(r) : r.site) || none
+      if (!sites.has(k)) sites.set(k, { name: k, list: [] }); sites.get(k).list.push(r)
+    }
+    const items = [...[...sites.values()].map((s) => ({ ...s, lat: s.list.reduce((a, r) => a + pl(r)[0], 0) / s.list.length, lon: s.list.reduce((a, r) => a + pl(r)[1], 0) / s.list.length })), ...unnamed]
     const cv = el('<canvas class="map"></canvas>'); v.appendChild(cv)
     const info = el('<div class="card dim" style="margin-top:10px">Marker antippen für Details.</div>'); v.appendChild(info)
     const maxN = Math.max(...items.map((s) => s.list.length))
@@ -453,6 +472,10 @@
       if (hit) {
         const P = FBGroups.sumOf(hit.list), bc = Math.max(...hit.list.map((r) => r.summary.maxClimb))
         info.className = 'card'; info.innerHTML = '<b>' + esc(hit.name) + '</b><div class="dim">' + sumLine(P) + ' · max ' + Math.round(P.maxAlt) + ' m · bestes Steigen +' + num(bc, 1) + ' m/s</div>'
+        if (hit.unnamed) {
+          const b = el('<button class="btn ghost sm" style="margin-top:8px">Landeplatz benennen</button>'); info.appendChild(b)
+          b.onclick = async () => { const o = await form('Landeplatz benennen', [{ id: 'n', label: 'Name (' + hit.list.length + ' Flug' + (hit.list.length === 1 ? '' : 'e') + ')', value: '', list: [...new Set(mem.map((x) => x.landing).filter(Boolean))] }]); if (!o || !o.n) return; for (const r of hit.list) { r.landing = o.n.trim(); await save(r) } placeSel = null; render() }
+        }
         if (placeMode === 'site' && hit.name !== none) {
           const b = el('<button class="btn ghost sm" style="margin-top:8px">Fluggebiet: ' + esc((SET().areas || {})[hit.name] || 'automatisch') + ' ändern</button>'); info.appendChild(b)
           b.onclick = async () => { const o = await form('Fluggebiet für ' + hit.name, [{ id: 'a', label: 'Name des Fluggebiets (leer = automatisch)', value: (SET().areas || {})[hit.name] || '', list: [...new Set(Object.values(SET().areas || {}))] }]); if (!o) return; setAreaForSite(hit.name, o.a); render() }
@@ -586,7 +609,7 @@
     const { r, fixes, a } = cur, s = a.summary
     body.appendChild(el('<div class="card"><div class="big">' + fmtDate(s.takeoffTimeMs) + '</div><div class="dim">' + fmtTime(s.takeoffTimeMs) + ' – ' + fmtTime(s.landingTimeMs) + ' · ' + fmtDur(s.durationS) + '</div></div>'))
     body.appendChild(el('<div class="grid">' + kv(km(s.trackLengthM), 'Strecke') + kv(km(s.straightDistM), 'Luftlinie Start–Landung') + kv(Math.round(s.takeoffAlt) + ' → ' + Math.round(s.landingAlt) + ' m', 'Start → Landung') + kv(Math.round(s.maxAlt) + ' m', 'höchster Punkt') +
-      kv('+' + num(s.maxClimb, 1) + ' m/s', 'bestes Steigen') + kv(num(s.maxSink, 1) + ' m/s', 'stärkstes Sinken') + kv(Math.round(s.totalClimb) + ' m', 'Höhengewinn gesamt') + kv(num(s.circlingShare * 100, 0) + ' %', 'Kreisanteil') + kv(num(s.avgSpeedKmh, 0) + ' km/h', 'Ø Geschwindigkeit') + kv(km(s.maxDistFromTakeoffM), 'weiteste Entfernung vom Start') + (r.heading ? kv(r.heading, 'Startrichtung') : '') + '</div>'))
+      kv('+' + num(s.maxClimb, 1) + ' m/s', 'bestes Steigen') + kv(num(s.maxSink, 1) + ' m/s', 'stärkstes Sinken') + kv(Math.round(s.totalClimb) + ' m', 'Höhengewinn gesamt') + kv(num(s.circlingShare * 100, 0) + ' %', 'Kreisanteil') + kv(num(s.avgSpeedKmh, 0) + ' km/h', 'Ø Geschwindigkeit') + kv(km(s.maxDistFromTakeoffM), 'weiteste Entfernung vom Start') + (r.heading ? kv(r.heading, 'Startrichtung') : '') + (r.landing ? kv(r.landing, 'Landeplatz') : '') + '</div>'))
     if (!s.detectedTakeoff) body.appendChild(el('<div class="card dim">Hinweis: Start/Landung konnten nicht sicher erkannt werden; es wird der ganze Track ausgewertet.</div>'))
     let h = '<div class="card"><b>Thermiken (' + a.thermals.length + ')</b><table><tr><th>#</th><th>Uhr</th><th>Gewinn</th><th>Ø m/s</th><th>Dreh.</th><th>Richt.</th></tr>'
     a.thermals.forEach((t, i) => { h += '<tr><td>' + (i + 1) + '</td><td>' + fmtTime(fixes[t.startIdx].t) + '</td><td>+' + Math.round(t.gain) + ' m</td><td>' + num(t.avgClimb, 1) + '</td><td>' + num(t.turns, 1) + '</td><td>' + ({ LEFT: 'links', RIGHT: 'rechts', MIXED: 'gemischt' }[t.direction]) + '</td></tr>' })
@@ -602,10 +625,11 @@
     const sites = [...new Set(mem.map((x) => x.site).filter(Boolean))], gl = [...new Set(mem.map((x) => x.glider).filter(Boolean))]
     const f = el('<div class="card"><label>Startplatz / Gelände</label><input id="fsite" list="dlsite" value="' + esc(r.site) + '"><datalist id="dlsite">' + sites.map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
       '<label>Fluggebiet des Startplatzes</label><input id="far" list="dlar" value="' + esc((SET().areas || {})[r.site] || '') + '" placeholder="' + esc(areaName(r) || 'automatisch') + '"><datalist id="dlar">' + [...new Set(Object.values(SET().areas || {}))].map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
+      '<label>Landeplatz</label><input id="flp" list="dllp" value="' + esc(r.landing || '') + '"><datalist id="dllp">' + [...new Set(mem.map((x) => x.landing).filter(Boolean))].map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
       '<label>Schirm</label><input id="fgl" list="dlgl" value="' + esc(r.glider) + '"><datalist id="dlgl">' + gl.map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
       '<label>Notiz</label><textarea id="fnote" rows="3">' + esc(r.note) + '</textarea><div class="row"><button class="btn" id="fsave">Speichern</button></div></div>')
     body.appendChild(f)
-    $('#fsave').onclick = async () => { r.site = $('#fsite').value.trim(); if (r.site) setAreaForSite(r.site, $('#far').value.trim()); r.glider = $('#fgl').value.trim(); r.note = $('#fnote').value; await save(r); toast('Gespeichert'); $('#detail h1').textContent = r.site || 'Flug' }
+    $('#fsave').onclick = async () => { r.site = $('#fsite').value.trim(); if (r.site) setAreaForSite(r.site, $('#far').value.trim()); r.glider = $('#fgl').value.trim(); r.note = $('#fnote').value; const lp = $('#flp').value.trim(), nl = await nameLanding(r, lp); toast(nl > 1 ? 'Gespeichert · Landeplatz für ' + nl + ' Flüge gesetzt' : 'Gespeichert'); $('#detail h1').textContent = r.site || 'Flug' }
     const ex = el('<div class="card"><div class="row"><button class="btn ghost" id="eigc">IGC speichern</button><button class="btn ghost" id="egpx">GPX speichern</button></div><div class="row" style="margin-top:8px"><button class="btn ghost" id="edel" style="color:#ff5a5f">Flug löschen</button></div></div>')
     body.appendChild(ex)
     const out = (name, mime, txt) => { const b64 = btoa(unescape(encodeURIComponent(txt))); if (window.Android && Android.saveFile) Android.saveFile(name, mime, b64); else { const a2 = document.createElement('a'); a2.href = 'data:' + mime + ';base64,' + b64; a2.download = name; a2.click() } }

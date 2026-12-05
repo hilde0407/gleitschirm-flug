@@ -91,5 +91,10 @@ ok(G.isDeleted([G.stone({ mtId: '5', summary: { takeoffTimeMs: 1000 } })], '5', 
   ok(C.parseSiteName('Morgenrunde (Test)') === null && C.parseSiteName('') === null, 'Name ohne Himmelsrichtung wird nicht übernommen')
   ok(C.parseGpx('<gpx><trk><name>Wallberg (S)</name><trkseg></trkseg></trk></gpx>').trackName === 'Wallberg (S)', 'GPX-Trackname gelesen')
 }
+{
+  const recs = [{ site: 'A', landing: 'Wiese', summary: { takeoffLat: 47, takeoffLon: 10, landingLat: 47.01, landingLon: 10.01 } }]
+  ok(C.nearestSite(recs, 47.0101, 10.0101, 300, 'landing') === 'Wiese', 'Landeplatz in der Nähe gefunden')
+  ok(C.nearestSite(recs, 47.02, 10.02, 300, 'landing') === null, 'Landeplatz zu weit entfernt')
+}
 console.log(fail ? fail + ' FEHLER' : 'alle Tests bestanden')
 process.exit(fail ? 1 : 0)
