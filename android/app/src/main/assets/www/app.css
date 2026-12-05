@@ -157,3 +157,6 @@ canvas.map,canvas.chart{border-radius:var(--r)}
 .rstart{background:linear-gradient(145deg,#ffcf4d,#ff9f1c) !important;color:#2a1a00 !important;border-radius:18px !important;min-height:60px}
 .rstop{background:#e5484d !important;color:#fff !important;border-radius:18px !important;min-height:60px}
 .recfab{display:none}
+
+.pgbar{height:10px;border-radius:6px;background:#ffffff1a;overflow:hidden;margin:10px 0 4px}
+.pgbar div{height:100%;width:0;background:linear-gradient(90deg,#3da9fc,#ffb703);border-radius:6px;transition:width .3s}

@@ -325,34 +325,43 @@
   setInterval(() => { const on = recLive(); const d = $('#recdisc'); if (d) d.classList.toggle('live', on); document.querySelectorAll('.sign').forEach((x) => x.classList.toggle('live', on)) }, 2000)
 
   function viewSiteDb(v) {
-    const M = FBSites.meta(), say = (t) => { const x = $('#sdmsg', v); if (x) x.textContent = t }
+    const M = FBSites.meta(); let cancelled = false, busy = false
+    const say = (t, f) => { const x = $('#sdmsg', v); if (x) x.textContent = t; if (f != null) { const bar = $('#sdbar', v); if (bar) { bar.parentNode.hidden = false; bar.style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%' } const pc = $('#sdpct', v); if (pc) pc.textContent = Math.round(f * 100) + ' %' } }
+    const lock = (on) => { busy = on; cancelled = false; const w = $('#sdprog', v); if (w) w.hidden = !on; v.querySelectorAll('.mrow,.btn').forEach((b) => { if (b.id !== 'sdcancel') b.style.opacity = on ? '.45' : ''; if (b.id !== 'sdcancel') b.style.pointerEvents = on ? 'none' : '' }) }
+    const run = async (list, label) => {
+      if (busy) return
+      lock(true); let ok = 0; const bad = []; let why = ''
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i]
+        try { await FBSites.load(c[0], http, (t, f) => say(t + (list.length > 1 ? '  (Land ' + (i + 1) + ' von ' + list.length + ')' : ''), (i + (f || 0)) / list.length), () => cancelled); ok++ } catch (e) { if (cancelled) break; bad.push(c[1]); if (!why) why = e.message }
+      }
+      const was = cancelled; lock(false)
+      const res = (t) => { const x = $('#sdres', v); if (x) x.textContent = t }
+      if (was) { if (ok) { render(); toast('Abgebrochen – geladene Länder bleiben gespeichert') } else res('Abgebrochen.'); return }
+      if (!bad.length) { toast(ok + (ok === 1 ? ' Land' : ' Länder') + ' geladen'); render() } else { res(ok + ' geladen. Fehler bei ' + bad.join(', ') + ': ' + why); if (ok) toast(ok + ' geladen') }
+    }
     v.appendChild(el('<p class="dim" style="margin:4px 0 12px">Start- und Landeplätze aus der freien Datenbank von ParaglidingEarth. Sie werden einmal geladen und liegen dann auf dem Handy. Neue Flüge bekommen daraus automatisch Start- und Landeplatz, wenn du keinen eigenen Namen vergeben hast.</p>'))
+    v.appendChild(el('<div id="sdprog" class="card" hidden><div class="row sp"><b>Plätze werden geladen</b><span id="sdpct" class="dim">0 %</span></div><div class="pgbar"><div id="sdbar"></div></div><div id="sdmsg" class="dim" style="font-size:13px;margin:8px 0;word-break:break-word">…</div><button class="btn ghost sm" id="sdcancel">Abbrechen</button></div>'))
+    $('#sdcancel', v).onclick = () => { cancelled = true; say('Breche ab …') }
     const list = [...FBSites.COUNTRIES]
     for (const k of Object.keys(M)) if (!list.some((c) => c[0] === k)) list.push([k, k])
     const rowFor = (c) => {
       const m = M[c[0]], b = el('<div class="mrow"><i>' + (m ? '✓' : '⇩') + '</i><b>' + esc(c[1]) + '</b><span>' + (m ? m.n + ' Plätze · ' + new Date(m.at).toLocaleDateString('de-DE') : 'nicht geladen') + '</span></div>')
-      b.onclick = async () => {
-        say('Lade ' + c[1] + ' …')
-        try { const n = await FBSites.load(c[0], http, say); toast(c[1] + ': ' + n + ' Plätze'); render() } catch (e) { say(c[1] + ': ' + e.message) }
-      }
+      b.onclick = () => run([c])
       return b
     }
     for (const c of list) v.appendChild(rowFor(c))
     const bAll = el('<button class="btn" style="width:100%;margin:6px 0">Alle fünf Länder laden</button>')
-    bAll.onclick = async () => {
-      let ok = 0, bad = [], why = ''
-      for (const c of FBSites.COUNTRIES) { say('Lade ' + c[1] + ' …'); try { await FBSites.load(c[0], http, say); ok++ } catch (e) { bad.push(c[1]); if (!why) why = e.message } }
-      if (!bad.length) { toast(ok + ' Länder geladen'); render() } else { say(ok + ' Länder geladen. Fehler bei ' + bad.join(', ') + ': ' + why); if (ok) toast(ok + ' Länder geladen') }
-    }
+    bAll.onclick = () => run(FBSites.COUNTRIES)
     v.appendChild(bAll)
     const bAdd = el('<button class="btn ghost" style="width:100%;margin:6px 0">Weiteres Land hinzufügen …</button>')
     bAdd.onclick = async () => {
       const o = await form('Land hinzufügen', [{ id: 'c', label: 'Länderkürzel (z. B. SI, ES, SK, PL, NO)', value: '' }]); if (!o || !o.c) return
       const iso = String(o.c).trim().toUpperCase().slice(0, 2); if (iso.length !== 2) return toast('Bitte zwei Buchstaben')
-      say('Lade ' + iso + ' …'); try { const n = await FBSites.load(iso, http, say); toast(iso + ': ' + n + ' Plätze'); render() } catch (e) { say(iso + ': ' + e.message) }
+      run([[iso, iso]])
     }
     v.appendChild(bAdd)
-    v.appendChild(el('<div id="sdmsg" class="dim" style="min-height:22px;margin:6px 0;font-size:12px;word-break:break-word"></div>'))
+    v.appendChild(el('<div id="sdres" class="dim" style="font-size:12px;word-break:break-word"></div>'))
     const un = mem.filter((r) => !r.site || !r.landing)
     const bn = el('<button class="btn ghost" style="width:100%;margin:6px 0">' + (un.length ? un.length + ' Flüge ohne Platz benennen' : 'Alle Flüge haben Start und Landeplatz') + '</button>')
     bn.onclick = async () => {

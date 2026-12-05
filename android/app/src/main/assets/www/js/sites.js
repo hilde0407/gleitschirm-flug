@@ -121,14 +121,17 @@
   }
 
   /** Land laden: erst als Ganzes, sonst in Kacheln. http(q) -> {status, body}. progress(text). Gibt die Zahl der Plätze zurück. */
-  async function load(iso, http, progress) {
+  async function load(iso, http, progress, cancel) {
     iso = iso.toUpperCase()
-    const say = (t) => { try { progress && progress(t) } catch (e) { /* egal */ } }
+    const say = (t, f) => { try { progress && progress(t, f) } catch (e) { /* egal */ } }
+    const stop = () => { if (cancel && cancel()) throw new Error('abgebrochen') }
+    say(iso + ': Verbindung …', 0.02)
     const errs = []
     for (const h of HOSTS) {
+      stop()
       try {
         const sites = await ask(h + '/api/getCountrySites.php?iso=' + iso.toLowerCase() + '&style=detailled', iso, http)
-        if (sites.length) { await put(iso, sites); return sites.length }
+        if (sites.length) { say(iso + ': speichere …', 0.99); await put(iso, sites); return sites.length }
       } catch (e) { errs.push(h.replace(/^https:\/\/(www\.)?/, '') + ': ' + e.message) }
     }
     const bx = BOX[iso]
@@ -139,7 +142,8 @@
     const all2 = new Map(); let fail = 0, lastWhy = ''
     for (let i = 0; i < tiles.length; i++) {
       const [s0, n0, w0, e0] = tiles[i]
-      say(iso + ': Kachel ' + (i + 1) + ' von ' + tiles.length + ' (' + all2.size + ' Plätze)')
+      stop()
+      say(iso + ': Kachel ' + (i + 1) + ' von ' + tiles.length + ' · ' + all2.size + ' Plätze', 0.1 + 0.88 * i / tiles.length)
       const q = 'north=' + n0 + '&south=' + s0 + '&east=' + e0 + '&west=' + w0 + '&style=detailled&limit=3000'
       let got = null
       for (const u of [HOSTS[0] + '/api/getBoundingBoxSites.php?' + q, HOSTS[0] + '/api/geojson/getBoundingBoxSites.php?' + q, HOSTS[1] + '/api/getBoundingBoxSites.php?' + q]) {
@@ -149,6 +153,7 @@
       await sleep(350)
     }
     if (!all2.size) throw new Error((errs.concat(['Kacheln: ' + lastWhy]).join(' | ')) || 'keine Antwort')
+    say(iso + ': speichere …', 0.99)
     await put(iso, [...all2.values()])
     if (fail) throw new Error(all2.size + ' Plätze geladen, aber ' + fail + ' von ' + tiles.length + ' Kacheln fehlten (' + lastWhy + ') – später „Aktualisieren“')
     return all2.size
