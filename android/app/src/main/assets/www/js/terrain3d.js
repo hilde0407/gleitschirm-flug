@@ -38,6 +38,7 @@
     const pts = fixes.map((f) => [(f.lon - lon0) * kx, (f.lat - lat0) * ky, f.alt])
     let dead = false, ready = false, W = 0, H = 0, dpr = 1, grid = null, style = (hooks.style && TEX[hooks.style]) ? hooks.style : 'map'
     let yaw = 0.6, pitch = 0.55, dist = 1, zoom = 1, zex = 1.5, pos = sum.takeoffIdx, frac = 0, playing = false, timer = null, mode = 'orbit', lyaw = 0, lpit = -0.08
+    let camClock = 0, camLast = 0, camK = -1, camAnchor = null, camE = null, camT = null
     let gl, prog, buf, idxBuf, nIdx, tex, uMVP, uTex, heights = null, gx0, gy0, gw, gh, gN, minZ = 1e9, maxZ = -1e9
     let cx = 0, cy = 0, span = 1, baseR = 1000, midZ = 0, maxTex = 2048, MAXG = 250, idxType = 0x1403
 
@@ -211,9 +212,35 @@
     const col = (v) => (v >= 0.5 ? '#3ddc84' : v <= -2 ? '#ff5a5f' : '#ffffff')
     self.draw = function () {
       if (!ready || dead) return
-      const end = Math.min(pos, n - 1), pilot = mode === 'pilot', zv = pilot ? 1 : zex, tz = (v) => (v - minZ) * zv
+      const end = Math.min(pos, n - 1), pilot = mode === 'pilot', cine = mode === 'cine', zv = (pilot || cine) ? 1 : zex, tz = (v) => (v - minZ) * zv
       const tn = nowT(), cur = atT(tn)
-      if (pilot) {
+      if (cine) {
+        // Kamerafahrt: wechselnde Einstellungen (Verfolger, Vorbeiflug, Umkreisen, Gegenblick, Überblick), weich nachgeführt
+        const nowR = performance.now(), dtc = camLast ? Math.min(120, nowR - camLast) : 0; camLast = nowR; camClock += dtc
+        const SHOT = 9000, SH = ['chase', 'side', 'orbit', 'front', 'high'], k = Math.floor(camClock / SHOT), kind = SH[k % SH.length]
+        const h = heading(tn, 5000); if (h !== null) hdg = h
+        const fx = Math.sin(hdg), fy = Math.cos(hdg), rx = fy, ry = -fx, sp = Math.max(1, playing ? self.speed : 1)
+        const D = (1 + Math.min(sp, 300) / 90) / zoom, P = cur
+        if (k !== camK) {
+          camK = k
+          const A = atT(tn + 7000 * Math.min(sp, 30) / 10 + 3000), sd = k % 2 ? 1 : -1
+          camAnchor = kind === 'side' ? [A[0] + rx * 150 * D * sd, A[1] + ry * 150 * D * sd, A[2] + 12 * D] : [A[0], A[1], A[2] + 25 * D]
+        }
+        let e
+        if (kind === 'chase') e = [P[0] - fx * 110 * D, P[1] - fy * 110 * D, P[2] + 35 * D]
+        else if (kind === 'orbit') { const ang = camClock * 0.00032 + k; e = [P[0] + Math.sin(ang) * 170 * D, P[1] + Math.cos(ang) * 170 * D, P[2] + 55 * D] }
+        else if (kind === 'high') e = [P[0] - fx * 200 * D, P[1] - fy * 200 * D, P[2] + 260 * D]
+        else e = camAnchor.slice()
+        const tg = [P[0] + fx * 15, P[1] + fy * 15, P[2]]
+        e[2] = Math.max(e[2], groundAt(e[0], e[1]) + 12)
+        if (!camE) { camE = e.slice(); camT = tg.slice() } else {
+          const a1 = 1 - Math.exp(-dtc / (800 / Math.max(1, sp / 6))), a2 = 1 - Math.exp(-dtc / (450 / Math.max(1, sp / 6)))
+          for (let i = 0; i < 3; i++) { camE[i] += (e[i] - camE[i]) * a1; camT[i] += (tg[i] - camT[i]) * a2 }
+        }
+        const ez = Math.max(camE[2], groundAt(camE[0], camE[1]) + 8)
+        mvp = mul(persp(0.95, W / H, 5, 60000), lookAt([camE[0], camE[1], ez - minZ], [camT[0], camT[1], camT[2] - minZ], [0, 0, 1]))
+        gl.clearColor(0.55, 0.74, 0.92, 1)
+      } else if (pilot) {
         const h = heading(tn, 5000); if (h !== null) hdg = h
         const h1 = heading(tn - 4000, 4000), h2 = heading(tn + 4000, 4000)
         let rate = 0; if (h1 !== null && h2 !== null) { let dd = h2 - h1; while (dd > Math.PI) dd -= 2 * Math.PI; while (dd < -Math.PI) dd += 2 * Math.PI; rate = dd / 8 }
@@ -238,8 +265,30 @@
       // Überlagerung: Flugspur
       const o = overlay.getContext('2d'); o.setTransform(dpr, 0, 0, dpr, 0, 0); o.clearRect(0, 0, W, H)
       o.lineCap = 'round'; o.lineJoin = 'round'
+      if (cine) {
+        const sec = 2000, tp2 = []
+        for (let tt = Math.max(fixes[sum.takeoffIdx].t, tn - 100000); tt < tn; tt += sec) { const q = atT(tt); q.push(vario[idxOf(tt)]); tp2.push(q) }
+        const qn = cur.slice(); qn.push(vario[Math.min(pos, n - 1)]); tp2.push(qn)
+        for (const pass of [0, 1]) {
+          let prev = null
+          for (let i = 0; i < tp2.length; i++) {
+            const p = toScreen(tp2[i][0], tp2[i][1], tz(tp2[i][2]))
+            if (prev && p) { o.strokeStyle = pass ? col(tp2[i][3]) : '#000a'; o.lineWidth = pass ? 3 : 5.5; o.beginPath(); o.moveTo(prev[0], prev[1]); o.lineTo(p[0], p[1]); o.stroke() }
+            prev = p
+          }
+        }
+        const hx = Math.cos(hdg), hy = -Math.sin(hdg) // quer zur Flugrichtung
+        const w1 = toScreen(cur[0] - hx * 5.5, cur[1] - hy * 5.5, tz(cur[2])), w2 = toScreen(cur[0] + hx * 5.5, cur[1] + hy * 5.5, tz(cur[2])), pc = toScreen(cur[0], cur[1], tz(cur[2] - 6)), gp = toScreen(cur[0], cur[1], tz(groundAt(cur[0], cur[1])))
+        if (gp && pc) { o.strokeStyle = 'rgba(255,255,255,.4)'; o.lineWidth = 1; o.beginPath(); o.moveTo(pc[0], pc[1]); o.lineTo(gp[0], gp[1]); o.stroke() }
+        if (w1 && w2 && pc) {
+          const wl = Math.hypot(w1[0] - w2[0], w1[1] - w2[1]), lw = Math.max(3, Math.min(9, wl / 7))
+          o.lineCap = 'round'; o.strokeStyle = '#000b'; o.lineWidth = lw + 3; o.beginPath(); o.moveTo(w1[0], w1[1]); o.lineTo(w2[0], w2[1]); o.stroke()
+          o.strokeStyle = '#ffb703'; o.lineWidth = lw; o.beginPath(); o.moveTo(w1[0], w1[1]); o.lineTo(w2[0], w2[1]); o.stroke()
+          o.fillStyle = '#fff'; o.beginPath(); o.arc(pc[0], pc[1], Math.max(2, lw * 0.5), 0, 7); o.fill()
+        }
+      }
       const tp = [] // Flugspur bis zum aktuellen Zeitpunkt, zwischen weit auseinanderliegenden Punkten geglättet
-      if (!pilot) {
+      if (!pilot && !cine) {
         for (let i = sum.takeoffIdx; i <= Math.min(pos, n - 2); i++) {
           const dt = (fixes[i + 1].t - fixes[i].t) / 1000, k = dt > 3 ? Math.min(10, Math.ceil(dt / 3)) : 1, um = i === pos ? frac : 1
           for (let j = i === sum.takeoffIdx ? 0 : 1; j <= Math.max(1, Math.ceil(k * um)); j++) { const q = cr(i, Math.min(j / k, um)); q.push(vario[i]); tp.push(q) }
@@ -267,11 +316,11 @@
       const t = Math.round((fixes[end].t - fixes[sum.takeoffIdx].t) / 1000), gh2 = fixes[end].alt - groundAt(pts[end][0], pts[end][1])
       o.shadowColor = '#000'; o.shadowBlur = 4
       o.fillText(Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') + ' min   ' + Math.round(fixes[end].alt) + ' m   ' + (vario[end] >= 0 ? '+' : '') + vario[end].toFixed(1) + ' m/s   ' + Math.round(gh2) + ' m über Grund', 10, 20)
-      o.textAlign = 'right'; o.font = '10px sans-serif'; o.fillText(TEX[style].attr + ' · Höhen: AWS Terrain Tiles' + (pilot ? ' · Pilotensicht' : ' · ×' + zex.toFixed(1) + ' überhöht'), W - 6, H - 6); o.shadowBlur = 0
+      o.textAlign = 'right'; o.font = '10px sans-serif'; o.fillText(TEX[style].attr + ' · Höhen: AWS Terrain Tiles' + (pilot ? ' · Pilotensicht' : cine ? ' · Kamerafahrt' : ' · ×' + zex.toFixed(1) + ' überhöht'), W - 6, H - 6); o.shadowBlur = 0
       if (self.onPos) self.onPos(end)
     }
-    self.setPos = (p) => { pos = Math.max(sum.takeoffIdx, Math.min(n - 1, p)); frac = 0; self.draw() }
-    self.setMode = (m) => { mode = m; lyaw = 0; lpit = -0.08; zoom = 1; self.draw() }
+    self.setPos = (p) => { pos = Math.max(sum.takeoffIdx, Math.min(n - 1, p)); frac = 0; camE = camT = null; self.draw() }
+    self.setMode = (m) => { mode = m; lyaw = 0; lpit = -0.08; zoom = 1; camE = camT = null; camK = -1; camLast = 0; self.draw() }
     self.getMode = () => mode
     self.getPos = () => pos
     self.zoomBy = (f) => { zoom = Math.max(0.3, Math.min(8, zoom * f)); self.draw() }
@@ -304,7 +353,9 @@
       else if (ptrs.size === 1) { yaw -= (e.clientX - p[0]) * 0.008; pitch = Math.max(0.08, Math.min(1.45, pitch + (e.clientY - p[1]) * 0.005)); ptrs.set(e.pointerId, [e.clientX, e.clientY]); self.draw() }
       else { ptrs.set(e.pointerId, [e.clientX, e.clientY]); const [u, v] = [...ptrs.values()], dd = Math.hypot(u[0] - v[0], u[1] - v[1]); if (lastD) self.zoomBy(dd / lastD); lastD = dd }
     })
-    const up = (e) => { ptrs.delete(e.pointerId); lastD = 0 }
+    let down = null
+    overlay.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY] })
+    const up = (e) => { ptrs.delete(e.pointerId); lastD = 0; if (mode === 'cine' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 8) camClock = (Math.floor(camClock / 9000) + 1) * 9000; down = null }
     overlay.addEventListener('pointerup', up); overlay.addEventListener('pointercancel', up)
     overlay.addEventListener('wheel', (e) => { e.preventDefault(); self.zoomBy(e.deltaY < 0 ? 1.15 : 0.87) }, { passive: false })
 
