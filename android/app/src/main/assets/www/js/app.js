@@ -333,16 +333,16 @@
       const m = M[c[0]], b = el('<div class="mrow"><i>' + (m ? '✓' : '⇩') + '</i><b>' + esc(c[1]) + '</b><span>' + (m ? m.n + ' Plätze · ' + new Date(m.at).toLocaleDateString('de-DE') : 'nicht geladen') + '</span></div>')
       b.onclick = async () => {
         say('Lade ' + c[1] + ' …')
-        try { const n = await FBSites.load(c[0], http); toast(c[1] + ': ' + n + ' Plätze'); render() } catch (e) { say(c[1] + ': ' + e.message + ' – bitte später erneut versuchen.') }
+        try { const n = await FBSites.load(c[0], http); toast(c[1] + ': ' + n + ' Plätze'); render() } catch (e) { say(c[1] + ': ' + e.message) }
       }
       return b
     }
     for (const c of list) v.appendChild(rowFor(c))
     const bAll = el('<button class="btn" style="width:100%;margin:6px 0">Alle fünf Länder laden</button>')
     bAll.onclick = async () => {
-      let ok = 0, bad = []
-      for (const c of FBSites.COUNTRIES) { say('Lade ' + c[1] + ' …'); try { await FBSites.load(c[0], http); ok++ } catch (e) { bad.push(c[1]) } }
-      toast(ok + ' Länder geladen' + (bad.length ? ', Fehler bei ' + bad.join(', ') : '')); render()
+      let ok = 0, bad = [], why = ''
+      for (const c of FBSites.COUNTRIES) { say('Lade ' + c[1] + ' …'); try { await FBSites.load(c[0], http); ok++ } catch (e) { bad.push(c[1]); if (!why) why = e.message } }
+      if (!bad.length) { toast(ok + ' Länder geladen'); render() } else { say(ok + ' Länder geladen. Fehler bei ' + bad.join(', ') + ': ' + why); if (ok) toast(ok + ' Länder geladen') }
     }
     v.appendChild(bAll)
     const bAdd = el('<button class="btn ghost" style="width:100%;margin:6px 0">Weiteres Land hinzufügen …</button>')
@@ -352,7 +352,7 @@
       say('Lade ' + iso + ' …'); try { const n = await FBSites.load(iso, http); toast(iso + ': ' + n + ' Plätze'); render() } catch (e) { say(iso + ': ' + e.message) }
     }
     v.appendChild(bAdd)
-    v.appendChild(el('<div id="sdmsg" class="dim" style="min-height:22px;margin:6px 0"></div>'))
+    v.appendChild(el('<div id="sdmsg" class="dim" style="min-height:22px;margin:6px 0;font-size:12px;word-break:break-word"></div>'))
     const un = mem.filter((r) => !r.site || !r.landing)
     const bn = el('<button class="btn ghost" style="width:100%;margin:6px 0">' + (un.length ? un.length + ' Flüge ohne Platz benennen' : 'Alle Flüge haben Start und Landeplatz') + '</button>')
     bn.onclick = async () => {

@@ -4,9 +4,13 @@
   'use strict'
   const COUNTRIES = [['DE', 'Deutschland'], ['AT', 'Österreich'], ['CH', 'Schweiz'], ['IT', 'Italien'], ['FR', 'Frankreich']]
   // Abfrage-Adressen (erste, die antwortet); ParaglidingEarth liefert XML.
-  const urls = (iso) => ['https://www.paragliding.earth/api/getCountrySites.php?iso=' + iso.toLowerCase() + '&style=detailled',
-    'https://www.paraglidingearth.com/api/getCountrySites.php?iso=' + iso.toLowerCase() + '&style=detailled',
-    'http://www.paraglidingearth.com/api/getCountrySites.php?iso=' + iso.toLowerCase() + '&style=detailled']
+  const urls = (iso) => {
+    const i = iso.toLowerCase(), out = []
+    for (const h of ['https://www.paragliding.earth', 'https://paragliding.earth', 'https://www.paraglidingearth.com', 'http://www.paraglidingearth.com']) {
+      out.push(h + '/api/getCountrySites.php?iso=' + i + '&style=detailled', h + '/api/geojson/getCountrySites.php?iso=' + i + '&style=detailled&limit=5000', h + '/api/getCountrySites.php?iso=' + i)
+    }
+    return out
+  }
   const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'], DE_DIR = { E: 'O', NE: 'NO', SE: 'SO' }
 
   const un = (s) => String(s).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").trim()
@@ -44,6 +48,23 @@
     return out.filter((s) => { const k = s.t + s.n + s.la.toFixed(4) + s.lo.toFixed(4); if (seen.has(k)) return false; seen.add(k); return true })
   }
 
+  /** GeoJSON (Features mit Point) -> gleiche Struktur */
+  function parseGeo(text, iso) {
+    let j; try { j = JSON.parse(text) } catch (e) { return [] }
+    const out = []
+    for (const f of (j && j.features) || []) {
+      const g = f.geometry && f.geometry.coordinates, p = f.properties || {}
+      if (!g || !p.name) continue
+      const la = +g[1], lo = +g[0]; if (!isFinite(la) || !isFinite(lo)) continue
+      const o = p.orientations || p
+      const good = DIRS.filter((d) => +o[d] === 2), ok = good.length ? good : DIRS.filter((d) => +o[d] === 1)
+      const h = ok.length && ok.length < 8 ? ok.map((d) => DE_DIR[d] || d).join(', ') : ''
+      const landing = /land/i.test(String(p.type || p.kind || ''))
+      out.push({ n: String(p.name).slice(0, 60), la: Math.round(la * 1e5) / 1e5, lo: Math.round(lo * 1e5) / 1e5, t: landing ? 'L' : 'T', h, c: iso, id: String(p.pge_site_id || p.id || '') })
+    }
+    return out
+  }
+
   function dist(a, b, c, d) {
     const R = 6371000, r = Math.PI / 180, dl = (c - a) * r, dn = (d - b) * r
     const x = Math.sin(dl / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(dn / 2) ** 2
@@ -73,22 +94,24 @@
   }
   async function remove(iso) { await tx('readwrite', (s) => s.delete(iso)); await init() }
 
-  /** Land laden. http(q) -> {status, body}. Gibt die Zahl der Plätze zurück. */
+  /** Land laden. http(q) -> {status, body}. Gibt die Zahl der Plätze zurück; bei Fehlern steht jeder Versuch in der Meldung. */
   async function load(iso, http) {
-    let last = 'keine Antwort'
+    const errs = [], seen = new Set()
     for (const url of urls(iso)) {
+      const host = url.replace(/^https?:\/\//, '').split('/')[0] + (url.includes('geojson') ? ' (geojson)' : '')
       try {
-        const r = await http({ url, method: 'GET', headers: { Accept: 'application/xml,text/xml,*/*', 'User-Agent': 'Flugbuch/1.0 (Gleitschirm-Logbuch)' } })
-        if (r.status >= 200 && r.status < 300 && /<(takeoff|landing)>/.test(r.body)) {
-          const sites = parse(r.body, iso.toUpperCase())
-          if (!sites.length) { last = 'keine Plätze gefunden'; continue }
-          await put(iso.toUpperCase(), sites)
-          return sites.length
-        }
-        last = 'Antwort ' + r.status
-      } catch (e) { last = String(e && e.message || e) }
+        const r = await http({ url, method: 'GET', headers: { Accept: '*/*', 'User-Agent': 'Mozilla/5.0 (Android) Flugbuch/1.0' } })
+        const body = String(r.body || '')
+        if (r.status >= 200 && r.status < 300) {
+          let sites = /<(takeoff|landing)[\s>]/.test(body) ? parse(body, iso.toUpperCase()) : []
+          if (!sites.length && /^\s*[{\[]/.test(body)) sites = parseGeo(body, iso.toUpperCase())
+          if (sites.length) { await put(iso.toUpperCase(), sites); return sites.length }
+          errs.push(host + ': leer/unbekanntes Format (' + body.slice(0, 40).replace(/\s+/g, ' ') + ')')
+        } else errs.push(host + ': HTTP ' + r.status)
+      } catch (e) { errs.push(host + ': ' + String((e && e.message) || e).slice(0, 40)) }
     }
-    throw new Error(last)
+    const u = [...new Set(errs)].slice(0, 4).join(' | ')
+    throw new Error(u || 'keine Antwort')
   }
 
   /** nächster Platz der Art kind ('T' Start, 'L' Landung) innerhalb maxM Meter */
@@ -101,6 +124,6 @@
     }
     return best
   }
-  root.FBSites = { COUNTRIES, parse, init, load, remove, nearest, dist, all: () => all, meta: () => meta, count: () => all.length }
+  root.FBSites = { COUNTRIES, parse, parseGeo, init, load, remove, nearest, dist, all: () => all, meta: () => meta, count: () => all.length }
   if (typeof module !== 'undefined') module.exports = root.FBSites
 })(typeof window !== 'undefined' ? window : globalThis)
