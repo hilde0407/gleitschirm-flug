@@ -160,3 +160,8 @@ canvas.map,canvas.chart{border-radius:var(--r)}
 
 .pgbar{height:10px;border-radius:6px;background:#ffffff1a;overflow:hidden;margin:10px 0 4px}
 .pgbar div{height:100%;width:0;background:linear-gradient(90deg,#3da9fc,#ffb703);border-radius:6px;transition:width .3s}
+
+.mapwrap{position:relative}
+.locbtn{position:absolute;right:10px;top:10px;width:46px;height:46px;border-radius:50%;border:1px solid var(--line);background:#0b1a2ecc;backdrop-filter:blur(8px);color:var(--sky);display:flex;align-items:center;justify-content:center;padding:0;z-index:2}
+.locbtn svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+.cond-h{display:flex;justify-content:space-between;border-left:4px solid;padding-left:10px;font-weight:700}

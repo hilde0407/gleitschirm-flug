@@ -70,6 +70,11 @@
       }
       self.draw()
     }
+    self.setView = function (la, lo, zz) { size(); lat = la; lon = lo; if (zz) z = Math.max(3, Math.min(17, zz)); self.draw() }
+    self.getZoom = () => z
+    self.getCenter = () => [lat, lon]
+    self.bounds = () => { if (!W) size(); return [latOf(worldY(lat, z) + H / 2, z), latOf(worldY(lat, z) - H / 2, z), lonOf(worldX(lon, z) - W / 2, z), lonOf(worldX(lon, z) + W / 2, z)] }
+    self.size = () => { if (!W) size(); return [W, H] }
     self.zoom = function (dz) { z = Math.max(3, Math.min(17, z + dz)); self.draw() }
     // Gesten
     const ptrs = new Map(); let lastD = 0, moved = 0

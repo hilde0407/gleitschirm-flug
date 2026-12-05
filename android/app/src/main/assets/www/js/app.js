@@ -283,7 +283,7 @@
   }
 
   // ---------- Ansichten ----------
-  let tab = 'start', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'site'
+  let tab = 'start', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'db'
   let listGroup = 'log', search = '', selMode = false; const sel = new Set(); let openTrip = null
   const TABS = { start: 'Cockpit', flights: 'Flugbuch', trips: 'Reisen', sitedb: 'Platzdatenbank', stats: 'Statistik', places: 'Plätze', more: 'Mehr' }
 
@@ -326,15 +326,17 @@
 
   function viewSiteDb(v) {
     const M = FBSites.meta(); let cancelled = false, busy = false
-    const say = (t, f) => { const x = $('#sdmsg', v); if (x) x.textContent = t; if (f != null) { const bar = $('#sdbar', v); if (bar) { bar.parentNode.hidden = false; bar.style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%' } const pc = $('#sdpct', v); if (pc) pc.textContent = Math.round(f * 100) + ' %' } }
+    const say = (t, f) => { try { if (window.Android && Android.dlProgress && f != null) Android.dlProgress(t, Math.round(f * 100)) } catch (e) { /* egal */ } const x = $('#sdmsg', v); if (x) x.textContent = t; if (f != null) { const bar = $('#sdbar', v); if (bar) { bar.parentNode.hidden = false; bar.style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%' } const pc = $('#sdpct', v); if (pc) pc.textContent = Math.round(f * 100) + ' %' } }
     const lock = (on) => { busy = on; cancelled = false; const w = $('#sdprog', v); if (w) w.hidden = !on; v.querySelectorAll('.mrow,.btn').forEach((b) => { if (b.id !== 'sdcancel') b.style.opacity = on ? '.45' : ''; if (b.id !== 'sdcancel') b.style.pointerEvents = on ? 'none' : '' }) }
     const run = async (list, label) => {
       if (busy) return
+      try { window.Android && Android.dlStart && Android.dlStart() } catch (e) { /* egal */ }
       lock(true); let ok = 0; const bad = []; let why = ''
       for (let i = 0; i < list.length; i++) {
         const c = list[i]
         try { await FBSites.load(c[0], http, (t, f) => say(t + (list.length > 1 ? '  (Land ' + (i + 1) + ' von ' + list.length + ')' : ''), (i + (f || 0)) / list.length), () => cancelled); ok++ } catch (e) { if (cancelled) break; bad.push(c[1]); if (!why) why = e.message }
       }
+      try { window.Android && Android.dlStop && Android.dlStop() } catch (e) { /* egal */ }
       const was = cancelled; lock(false)
       const res = (t) => { const x = $('#sdres', v); if (x) x.textContent = t }
       if (was) { if (ok) { render(); toast('Abgebrochen – geladene Länder bleiben gespeichert') } else res('Abgebrochen.'); return }
@@ -572,10 +574,104 @@
     v.appendChild(el('<div class="card"><b>Bestwerte</b><table>' + best((s) => s.durationS, fmtDur, 'Längster Flug') + best((s) => s.maxAlt, (x) => Math.round(x) + ' m', 'Höchster Punkt') + best((s) => s.maxClimb, (x) => '+' + num(x, 1) + ' m/s', 'Bestes Steigen') + best((s) => s.trackLengthM, km, 'Längste Strecke') + best((s) => s.maxDistFromTakeoffM, km, 'Weiteste Entfernung vom Start') + '</table></div>'))
   }
 
+
+  // ----- Karte der Start- und Landeplätze (Platzdatenbank) -----
+  let myPos = null, dbShow = 'both', dbView = null
+  const DEG = { N: 0, NO: 45, O: 90, SO: 135, S: 180, SW: 225, W: 270, NW: 315, NE: 45, E: 90, SE: 135 }
+  const angD = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d }
+  const dirTxt = (deg) => ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8]
+  window.nativeLoc = (la, lo, acc) => {
+    if (la == null) { toast('Standort nicht verfügbar – GPS an und Freigabe erteilt?'); return }
+    myPos = { la, lo, acc }
+    if (dbView && dbView.map) { dbView.map.setView(la, lo, Math.max(dbView.map.getZoom(), 11)); dbView.refresh() }
+  }
+  /** Aktuelle Bedingungen (Open-Meteo) für einen Platz holen und beurteilen. */
+  async function conditions(site) {
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + site.la + '&longitude=' + site.lo + '&current=temperature_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kmh&timezone=auto'
+    const r = await http({ url, method: 'GET', headers: { Accept: 'application/json' } })
+    if (r.status !== 200) throw new Error('Wetterdienst: HTTP ' + r.status)
+    const c = JSON.parse(r.body).current; if (!c) throw new Error('keine Wetterdaten')
+    const w = c.wind_speed_10m, g = c.wind_gusts_10m, dir = c.wind_direction_10m
+    let tone = 'ok', hints = []
+    if (g >= 35 || w >= 28) { tone = 'bad'; hints.push('Wind/Böen zu stark') } else if (g >= 28 || w >= 22) { tone = 'warn'; hints.push('Wind frisch, Böen beachten') }
+    if (c.precipitation > 0.1) { tone = 'bad'; hints.push('Niederschlag') }
+    if (site.t === 'T' && site.h && w >= 4) {
+      const best = Math.min(...site.h.split(/[,\s]+/).filter((x) => x in DEG).map((x) => angD(DEG[x], dir)))
+      if (isFinite(best)) { if (best > 90) { tone = 'bad'; hints.push('Wind kommt aus ' + dirTxt(dir) + ' – nicht aus der Startrichtung') } else if (best > 45) { if (tone === 'ok') tone = 'warn'; hints.push('Wind schräg zur Startrichtung') } else hints.push('Wind passt zur Startrichtung') }
+    }
+    if (w < 4 && site.t === 'T') hints.push('kaum Wind')
+    return { c, tone, hints }
+  }
+
+  function viewDbMap(v) {
+    if (!FBSites.count()) {
+      v.appendChild(el('<div class="empty"><div class="big">Keine Platzdatenbank geladen</div><p>Lade die Start- und Landeplätze einmalig herunter, dann erscheinen sie hier auf der Karte.</p></div>'))
+      const b = el('<button class="btn" style="width:100%">Platzdatenbank laden</button>'); b.onclick = () => { tab = 'sitedb'; render() }; v.appendChild(b); return
+    }
+    v.appendChild(chipRow([['both', 'Start und Landung'], ['T', 'Nur Starts'], ['L', 'Nur Landungen']], dbShow, (k) => { dbShow = k; render() }))
+    const wrap = el('<div class="mapwrap"></div>'), cv = el('<canvas class="map"></canvas>'); wrap.appendChild(cv)
+    const loc = el('<button class="locbtn" aria-label="Mein Standort"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>'); wrap.appendChild(loc)
+    v.appendChild(wrap)
+    const info = el('<div class="card dim" style="margin-top:10px">Platz antippen für Richtung und aktuelle Bedingungen.</div>'); v.appendChild(info)
+    let sel = null
+    const vis = () => {
+      const bd = m.bounds(), out = []
+      for (const x of FBSites.all()) {
+        if (dbShow !== 'both' && x.t !== dbShow) continue
+        if (x.la < bd[0] || x.la > bd[1] || x.lo < bd[2] || x.lo > bd[3]) continue
+        out.push(x); if (out.length > 2500) break
+      }
+      return out
+    }
+    const m = new TileMap(cv, (c2, map) => {
+      const list = vis(), z = map.getZoom(), big = z >= 10
+      for (const x of list) {
+        const p = map.project(x.la, x.lo), on = sel === x
+        c2.lineWidth = on ? 3 : 1.5; c2.strokeStyle = on ? '#ffb703' : '#fff'; c2.fillStyle = x.t === 'T' ? '#ff7a45' : '#46d39a'
+        const r = big ? 7 : 3.5
+        c2.beginPath()
+        if (x.t === 'T') { c2.moveTo(p[0], p[1] - r); c2.lineTo(p[0] + r, p[1] + r * .8); c2.lineTo(p[0] - r, p[1] + r * .8); c2.closePath() } else c2.rect(p[0] - r * .8, p[1] - r * .8, r * 1.6, r * 1.6)
+        c2.fill(); if (big || on) c2.stroke()
+      }
+      if (z >= 11 && list.length <= 60) { c2.fillStyle = '#e6eef8'; c2.font = '11px sans-serif'; c2.textAlign = 'center'; for (const x of list) { const p = map.project(x.la, x.lo); c2.fillText(x.n, p[0], p[1] - 11) } }
+      if (myPos) {
+        const p = map.project(myPos.la, myPos.lo)
+        c2.fillStyle = '#3da9fc33'; c2.beginPath(); c2.arc(p[0], p[1], 16, 0, 7); c2.fill()
+        c2.fillStyle = '#3da9fc'; c2.strokeStyle = '#fff'; c2.lineWidth = 3; c2.beginPath(); c2.arc(p[0], p[1], 7, 0, 7); c2.fill(); c2.stroke()
+      }
+    })
+    dbView = { map: m, refresh: () => m.draw() }
+    m.onTap = async (x, y) => {
+      let hit = null, bd = 28
+      for (const q of vis()) { const p = m.project(q.la, q.lo), d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; hit = q } }
+      sel = hit; m.draw()
+      if (!hit) { info.className = 'card dim'; info.textContent = 'Platz antippen für Richtung und aktuelle Bedingungen.'; return }
+      const dist = myPos ? FBSites.dist(myPos.la, myPos.lo, hit.la, hit.lo) : null
+      info.className = 'card'
+      info.innerHTML = '<div class="row sp"><b style="font-size:1.1rem">' + esc(hit.n) + '</b><span class="chip on" style="min-height:0;padding:3px 10px">' + (hit.t === 'T' ? 'Startplatz' : 'Landeplatz') + '</span></div><div class="dim" style="margin:4px 0">' + (hit.h ? 'Startrichtung ' + esc(hit.h) : hit.t === 'T' ? 'Startrichtung unbekannt' : '') + (dist != null ? (hit.h || hit.t === 'T' ? ' · ' : '') + (dist < 1000 ? Math.round(dist) + ' m' : num(dist / 1000, 1) + ' km') + ' entfernt' : '') + '</div><div id="cond" class="dim">Bedingungen werden geladen …</div>'
+      try {
+        const o = await conditions(hit); if (sel !== hit) return
+        const c = o.c, cl = { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[o.tone]
+        $('#cond', info).innerHTML = '<div class="cond-h" style="border-color:' + cl + '"><span style="color:' + cl + '">● ' + ({ ok: 'Bedingungen gut', warn: 'Vorsicht', bad: 'Ungünstig' }[o.tone]) + '</span><span class="dim">jetzt</span></div><div class="tiles" style="grid-template-columns:repeat(3,1fr);margin-top:8px"><div class="tile"><b>' + Math.round(c.wind_speed_10m) + '<small> km/h</small></b><span>Wind aus ' + dirTxt(c.wind_direction_10m) + '</span></div><div class="tile"><b>' + Math.round(c.wind_gusts_10m) + '<small> km/h</small></b><span>Böen</span></div><div class="tile"><b>' + Math.round(c.temperature_2m) + '<small> °C</small></b><span>' + Math.round(c.cloud_cover) + ' % Wolken</span></div></div><div style="margin-top:8px">' + o.hints.map(esc).join(' · ') + '</div><div class="dim" style="font-size:11px;margin-top:8px">Bodenwind laut Wettermodell (Open-Meteo) am Platz. Keine Flugfreigabe: Höhenwind, Thermik und die Lage vor Ort selbst beurteilen.</div>'
+      } catch (e) { const cd = $('#cond', info); if (cd) cd.textContent = 'Bedingungen nicht verfügbar: ' + e.message }
+    }
+    loc.onclick = () => { if (window.Android && Android.locate) { toast('Standort wird bestimmt …'); Android.locate() } else if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => window.nativeLoc(p.coords.latitude, p.coords.longitude, p.coords.accuracy), () => window.nativeLoc(null), { enableHighAccuracy: true, timeout: 15000 }); else toast('Standort nicht verfügbar') }
+    const zb = el('<div class="row" style="margin-top:8px"></div>'); const a = el('<button class="btn ghost sm">＋</button>'), b = el('<button class="btn ghost sm">－</button>')
+    const sb2 = el('<button class="btn ghost sm">' + (m.getStyle() === 'sat' ? 'Karte' : 'Satellit') + '</button>'); sb2.onclick = () => { m.setStyle(m.getStyle() === 'sat' ? 'map' : 'sat'); sb2.textContent = m.getStyle() === 'sat' ? 'Karte' : 'Satellit' }
+    a.onclick = () => m.zoom(1); b.onclick = () => m.zoom(-1); zb.append(a, b, sb2); v.appendChild(zb)
+    requestAnimationFrame(() => {
+      if (myPos) m.setView(myPos.la, myPos.lo, 12)
+      else if (mem.length) m.setView(mem[0].summary.takeoffLat, mem[0].summary.takeoffLon, 10)
+      else { const f = FBSites.all()[0]; m.setView(f ? f.la : 47, f ? f.lo : 10.5, 9) }
+      if (!myPos && window.Android && Android.locate && !window.__locAsked) { window.__locAsked = true; Android.locate() }
+    })
+  }
+
   // ----- Orte / Gebiete -----
   function viewPlaces(v) {
-    if (!mem.length) { v.innerHTML = '<div class="empty">Noch keine Flüge.</div>'; return }
-    v.appendChild(chipRow([['site', 'Startplätze'], ['landing', 'Landeplätze'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
+    v.appendChild(chipRow([['db', 'Karte'], ['site', 'Meine Starts'], ['landing', 'Meine Landungen'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
+    if (placeMode === 'db') { viewDbMap(v); return }
+    if (!mem.length) { v.innerHTML += '<div class="empty">Noch keine Flüge.</div>'; return }
     const land = placeMode === 'landing', sites = new Map(), none = placeMode === 'area' ? 'Ohne Gebiet' : 'Ohne Ort'
     const pl = (r) => (land ? [r.summary.landingLat, r.summary.landingLon] : [r.summary.takeoffLat, r.summary.takeoffLon])
     const unnamed = [] // Landungen ohne Namen: in Gruppen innerhalb von 300 m zusammenfassen

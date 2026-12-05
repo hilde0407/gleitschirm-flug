@@ -222,6 +222,44 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean wantLocate = false;
+
+    /** Einmalige Standortbestimmung für die Karte: Ergebnis kommt als window.nativeLoc(lat, lon, genauigkeit) bzw. nativeLoc(null). */
+    private void doLocate() {
+        final android.location.LocationManager lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+        android.location.Location best = null;
+        try {
+            for (String p : new String[]{android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER}) {
+                android.location.Location l = lm.getLastKnownLocation(p);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            }
+        } catch (SecurityException e) { best = null; }
+        if (best != null && System.currentTimeMillis() - best.getTime() < 120000) { sendLoc(best); return; }
+        final android.location.Location old = best;
+        final android.location.LocationListener[] li = new android.location.LocationListener[1];
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        li[0] = new android.location.LocationListener() {
+            boolean done = false;
+            @Override public void onLocationChanged(android.location.Location l) { if (done) return; done = true; try { lm.removeUpdates(this); } catch (Exception ignored) { } sendLoc(l); }
+            @Override public void onProviderEnabled(String p) { }
+            @Override public void onProviderDisabled(String p) { }
+            @Override public void onStatusChanged(String p, int s, Bundle b) { }
+        };
+        try {
+            boolean any = false;
+            if (lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)) { lm.requestLocationUpdates(android.location.LocationManager.GPS_PROVIDER, 0, 0, li[0]); any = true; }
+            if (lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)) { lm.requestLocationUpdates(android.location.LocationManager.NETWORK_PROVIDER, 0, 0, li[0]); any = true; }
+            if (!any) { sendLoc(old); return; }
+        } catch (SecurityException e) { sendLoc(old); return; }
+        h.postDelayed(new Runnable() { @Override public void run() { try { lm.removeUpdates(li[0]); } catch (Exception ignored) { } sendLoc(old); } }, 15000);
+    }
+
+    private void sendLoc(android.location.Location l) {
+        final String js = l == null ? "window.nativeLoc&&window.nativeLoc(null)"
+                : "window.nativeLoc&&window.nativeLoc(" + l.getLatitude() + "," + l.getLongitude() + "," + (l.hasAccuracy() ? l.getAccuracy() : 0) + ")";
+        runOnUiThread(new Runnable() { @Override public void run() { web.evaluateJavascript(js, null); } });
+    }
+
     private void startRec() {
         Intent i = new Intent(this, RecorderService.class);
         if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
@@ -230,6 +268,11 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
+        if (req == 5) {
+            if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) doLocate();
+            else { Toast.makeText(this, "Ohne Standortfreigabe keine Anzeige", Toast.LENGTH_LONG).show(); sendLoc(null); }
+            return;
+        }
         if (req != REQ_PERM) return;
         boolean ok = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
         if (ok) startRec();
@@ -300,6 +343,40 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() { @Override public void run() { web.evaluateJavascript(js, null); } });
                 }
             }).start();
+        }
+
+        /** Hintergrund-Download: Dienst starten/stoppen und Fortschritt melden. */
+        @JavascriptInterface
+        public void dlStart() {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 4);
+                Intent i = new Intent(MainActivity.this, DownloadService.class);
+                if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+            } });
+        }
+
+        @JavascriptInterface
+        public void dlProgress(final String text, final int pct) {
+            runOnUiThread(new Runnable() { @Override public void run() { DownloadService.update(MainActivity.this, text, pct); } });
+        }
+
+        @JavascriptInterface
+        public void dlStop() {
+            runOnUiThread(new Runnable() { @Override public void run() { stopService(new Intent(MainActivity.this, DownloadService.class)); } });
+        }
+
+        /** Aktuellen Standort holen (fragt bei Bedarf nach der Freigabe). Antwort: window.nativeLoc. */
+        @JavascriptInterface
+        public void locate() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, 5);
+                    else doLocate();
+                }
+            });
         }
 
         /** Aufzeichnung starten (fragt bei Bedarf nach der Standortfreigabe). */
