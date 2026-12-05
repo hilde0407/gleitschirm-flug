@@ -607,7 +607,9 @@
   async function forecastPanel(site, box) {
     box.innerHTML = '<div class="dim">Prognose wird geladen …</div>'
     try {
-      const get = async (la, lo) => { const r = await http({ url: FBWeather.url(la, lo), method: 'GET', headers: { Accept: 'application/json' } }); if (r.status !== 200) throw new Error('Wetterdienst: HTTP ' + r.status); return JSON.parse(r.body) }
+      const get1 = async (la, lo, plain) => { const r = await http({ url: FBWeather.url(la, lo, plain), method: 'GET', headers: { Accept: 'application/json' } }); if (r.status !== 200) throw new Error('Wetterdienst: HTTP ' + r.status); return JSON.parse(r.body) }
+      const usable = (j) => j && j.hourly && j.hourly.wind_speed_10m && j.hourly.wind_speed_10m.some((x) => x != null)
+      const get = async (la, lo) => { if (FBWeather.inD2(la, lo)) { try { const j = await get1(la, lo, false); if (usable(j)) return j } catch (e) { /* dann Standardmodell */ } } return get1(la, lo, true) }
       let landing = null, ldata = null
       if (site.t === 'T') {
         let bd = 8000

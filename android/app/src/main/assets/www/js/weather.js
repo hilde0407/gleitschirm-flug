@@ -9,9 +9,11 @@
   const worst = (...t) => t.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok')
 
   /** Adresse für Stundenwerte eines Ortes (14 Stunden ab jetzt) */
-  function url(lat, lon) {
+  /** liegt der Ort im Gebiet von ICON-D2 (2 km, DWD: Mitteleuropa/Alpen)? */
+  const inD2 = (lat, lon) => lat >= 43.2 && lat <= 57 && lon >= -2 && lon <= 18.5
+  function url(lat, lon, plain) {
     const lv = LEVELS.map(([p]) => 'wind_speed_' + p + 'hPa,wind_direction_' + p + 'hPa').join(',')
-    return 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon + '&hourly=temperature_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,boundary_layer_height,cape,' + lv + '&wind_speed_unit=kmh&timezone=auto&forecast_hours=14'
+    return 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon + '&hourly=temperature_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,boundary_layer_height,cape,' + lv + '&wind_speed_unit=kmh&timezone=auto&forecast_hours=14' + (!plain && inD2(lat, lon) ? '&models=icon_d2' : '')
   }
 
   /** Windschicht, die etwa 400 m über dem Platz liegt */
@@ -64,6 +66,6 @@
     }
     return { rows: out, level: lv[0], best: best && best.s >= 2 ? { from: out[best.a].hour, to: out[best.b].hour + 1, ok: out.slice(best.a, best.b + 1).every((r) => r.all === 'ok') } : null }
   }
-  root.FBWeather = { url, assess, levelFor, dirTxt }
+  root.FBWeather = { url, inD2, assess, levelFor, dirTxt }
   if (typeof module !== 'undefined') module.exports = root.FBWeather
 })(typeof window !== 'undefined' ? window : globalThis)
