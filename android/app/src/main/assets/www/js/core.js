@@ -129,7 +129,7 @@
   const C = {
     MOVING_MS: 3.3, MOVING_MIN_S: 15, CIRCLE_RATE: 6, CIRCLE_MERGE_S: 8, CIRCLE_MIN_TURN: 270,
     THERMAL_MIN_S: 20, THERMAL_MAX_S: 1800, THERMAL_MIN_GAIN: 10, THERMAL_MIN_CLIMB: 0.1,
-    GLIDE_MIN_S: 30, GAIN_HYST: 3,
+    GLIDE_MIN_S: 30, GAIN_HYST: 3, SOAR_BAND: 40, SOAR_MIN_S: 120,
   }
 
   function analyze(fixes) {
@@ -222,6 +222,30 @@
       glides.push({ startIdx: a, endIdx: b, durationS: dur, distanceM: dist, heightLoss: loss, ratio: loss >= 20 ? dist / loss : null, avgSpeedKmh: dist / dur * 3.6 })
     }
 
+    // Hangflug (Soaren): längere Abschnitte ohne Kreisen, in denen die Höhe in einem schmalen Band bleibt und hin und her geflogen wird
+    const soaring = []
+    {
+      const inCirc = (k) => circ.some((c) => k >= c.a && k <= c.b)
+      let i = takeoff
+      while (i < landing) {
+        let hi = alt[i], lo = alt[i], j = i
+        while (j + 1 <= landing && !inCirc(j + 1)) {
+          const nh = Math.max(hi, alt[j + 1]), nl = Math.min(lo, alt[j + 1])
+          if (nh - nl > C.SOAR_BAND) break
+          hi = nh; lo = nl; j++
+        }
+        const dur = (t[j] - t[i]) / 1000
+        let ok = false
+        if (j > i && dur >= C.SOAR_MIN_S) {
+          let mnLa = 90, mxLa = -90, mnLo = 180, mxLo = -180
+          for (let k = i; k <= j; k++) { mnLa = Math.min(mnLa, fixes[k].lat); mxLa = Math.max(mxLa, fixes[k].lat); mnLo = Math.min(mnLo, fixes[k].lon); mxLo = Math.max(mxLo, fixes[k].lon) }
+          const diag = distanceM(mnLa, mnLo, mxLa, mxLo), path = cumDist[j] - cumDist[i]
+          ok = path >= 150 && path >= 2 * diag
+        }
+        if (ok) { soaring.push({ startIdx: i, endIdx: j, durationS: dur, minAlt: lo, maxAlt: hi, distanceM: cumDist[j] - cumDist[i] }); i = j } else i++
+      }
+    }
+
     // Kennzahlen
     let maxAlt = -1e9, minAlt = 1e9, maxV = -1e9, minV = 1e9, climb = 0, ref = alt[takeoff], circTime = 0, maxDist = 0
     for (let i = takeoff; i <= landing; i++) {
@@ -237,11 +261,11 @@
       takeoffIdx: takeoff, landingIdx: landing, takeoffTimeMs: t[takeoff], landingTimeMs: t[landing], durationS,
       takeoffAlt: alt[takeoff], landingAlt: alt[landing], maxAlt, minAlt, totalClimb: climb, maxClimb: maxV, maxSink: minV,
       trackLengthM: trackLen, straightDistM: distanceM(fixes[takeoff].lat, fixes[takeoff].lon, fixes[landing].lat, fixes[landing].lon),
-      maxDistFromTakeoffM: maxDist, circlingShare: durationS > 0 ? circTime / durationS : 0, avgSpeedKmh: durationS > 0 ? trackLen / durationS * 3.6 : 0,
+      maxDistFromTakeoffM: maxDist, circlingShare: durationS > 0 ? circTime / durationS : 0, soaringS: soaring.reduce((m, x) => m + x.durationS, 0), avgSpeedKmh: durationS > 0 ? trackLen / durationS * 3.6 : 0,
       thermalCount: thermals.length, bestThermalClimb: thermals.reduce((m, x) => Math.max(m, x.avgClimb), 0), detectedTakeoff: detected,
       takeoffLat: fixes[takeoff].lat, takeoffLon: fixes[takeoff].lon, landingLat: fixes[landing].lat, landingLon: fixes[landing].lon,
     }
-    return { vario, speed, turnRate, thermals, glides, summary }
+    return { vario, speed, turnRate, thermals, glides, soaring, summary }
   }
 
   // ---------- Statistik ----------

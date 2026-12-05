@@ -511,6 +511,7 @@
       const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0)
       const lo = Math.floor(s.minAlt / 100) * 100, hi = Math.ceil(s.maxAlt / 100) * 100 + 50, L = 44, B = 22
       const X = (t) => L + (t - t0) / (t1 - t0) * (W - L - 6), Y = (al) => 8 + (hi - al) / (hi - lo) * (H - B - 8)
+      c.fillStyle = '#4cc9f033'; for (const t of (a.soaring || [])) c.fillRect(X(fixes[t.startIdx].t), 8, X(fixes[t.endIdx].t) - X(fixes[t.startIdx].t), H - B - 8)
       c.fillStyle = '#ffb70333'; for (const t of a.thermals) c.fillRect(X(fixes[t.startIdx].t), 8, X(fixes[t.endIdx].t) - X(fixes[t.startIdx].t), H - B - 8)
       c.strokeStyle = '#ffffff22'; c.fillStyle = '#8fa5c2'; c.font = '11px sans-serif'; c.textAlign = 'right'
       for (let al = lo; al <= hi; al += (hi - lo > 1200 ? 400 : hi - lo > 500 ? 200 : 100)) { c.beginPath(); c.moveTo(L, Y(al)); c.lineTo(W - 6, Y(al)); c.stroke(); c.fillText(al, L - 4, Y(al) + 4) }
@@ -575,6 +576,11 @@
     let h = '<div class="card"><b>Thermiken (' + a.thermals.length + ')</b><table><tr><th>#</th><th>Uhr</th><th>Gewinn</th><th>Ø m/s</th><th>Dreh.</th><th>Richt.</th></tr>'
     a.thermals.forEach((t, i) => { h += '<tr><td>' + (i + 1) + '</td><td>' + fmtTime(fixes[t.startIdx].t) + '</td><td>+' + Math.round(t.gain) + ' m</td><td>' + num(t.avgClimb, 1) + '</td><td>' + num(t.turns, 1) + '</td><td>' + ({ LEFT: 'links', RIGHT: 'rechts', MIXED: 'gemischt' }[t.direction]) + '</td></tr>' })
     body.appendChild(el(h + '</table></div>'))
+    if (a.soaring && a.soaring.length) {
+      h = '<div class="card"><b>Hangflug (' + a.soaring.length + ')</b><table><tr><th>#</th><th>Uhr</th><th>Dauer</th><th>Höhenband</th></tr>'
+      a.soaring.forEach((x, i) => { h += '<tr><td>' + (i + 1) + '</td><td>' + fmtTime(fixes[x.startIdx].t) + '</td><td>' + fmtDur(x.durationS) + '</td><td>' + Math.round(x.minAlt) + '–' + Math.round(x.maxAlt) + ' m</td></tr>' })
+      body.appendChild(el(h + '</table></div>'))
+    }
     h = '<div class="card"><b>Gleitflüge (' + a.glides.length + ')</b><table><tr><th>#</th><th>Dauer</th><th>Strecke</th><th>Verlust</th><th>GZ</th><th>km/h</th></tr>'
     a.glides.forEach((g, i) => { h += '<tr><td>' + (i + 1) + '</td><td>' + fmtDur(g.durationS) + '</td><td>' + km(g.distanceM) + '</td><td>' + Math.round(g.heightLoss) + ' m</td><td>' + (g.ratio ? num(g.ratio, 1) : '–') + '</td><td>' + num(g.avgSpeedKmh, 0) + '</td></tr>' })
     body.appendChild(el(h + '</table></div>'))
