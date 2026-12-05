@@ -641,6 +641,7 @@
   window.nativeLoc = (la, lo, acc) => {
     if (la == null) { toast('Standort nicht verfügbar – GPS an und Freigabe erteilt?'); return }
     myPos = { la, lo, acc }
+    if (placeMode === 'find' && tab === 'places') { render(); return }
     if (dbView && dbView.map) { dbView.map.setView(la, lo, Math.max(dbView.map.getZoom(), 11)); dbView.refresh() }
   }
   /** Aktuelle Bedingungen (Open-Meteo) für einen Platz holen und beurteilen. */
@@ -744,7 +745,8 @@
     const sb2 = el('<button class="btn ghost sm">' + (m.getStyle() === 'sat' ? 'Karte' : 'Satellit') + '</button>'); sb2.onclick = () => { m.setStyle(m.getStyle() === 'sat' ? 'map' : 'sat'); sb2.textContent = m.getStyle() === 'sat' ? 'Karte' : 'Satellit' }
     a.onclick = () => m.zoom(1); b.onclick = () => m.zoom(-1); zb.append(a, b, sb2); v.appendChild(zb)
     requestAnimationFrame(() => {
-      if (myPos) m.setView(myPos.la, myPos.lo, 12)
+      if (dbFocus) { const f = dbFocus; dbFocus = null; dbShow = 'both'; m.setView(f.la, f.lo, 14); const p = m.project(f.la, f.lo); m.onTap(p[0], p[1]) }
+      else if (myPos) m.setView(myPos.la, myPos.lo, 12)
       else if (mem.some(hasPos)) { const g0 = mem.find(hasPos); m.setView(g0.summary.takeoffLat, g0.summary.takeoffLon, 10) }
       else { const f = FBSites.all()[0]; m.setView(f ? f.la : 47, f ? f.lo : 10.5, 9) }
       if (!myPos && window.Android && Android.locate && !window.__locAsked) { window.__locAsked = true; Android.locate() }
@@ -752,9 +754,44 @@
   }
 
   // ----- Orte / Gebiete -----
+  // ----- Startplatzsuche -----
+  let sQ = '', sDir = '', sRad = 0, dbFocus = null
+  const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss')
+  function viewSiteSearch(v) {
+    if (!FBSites.count()) {
+      v.appendChild(el('<div class="empty"><div class="big">Keine Platzdatenbank geladen</div><p>Lade die Start- und Landeplätze einmalig herunter, dann kannst du hier suchen.</p></div>'))
+      const b = el('<button class="btn" style="width:100%">Platzdatenbank laden</button>'); b.onclick = () => { tab = 'sitedb'; render() }; v.appendChild(b); return
+    }
+    const inp = el('<input type="search" placeholder="Startplatz suchen (Name)" value="' + esc(sQ) + '">'); v.appendChild(inp)
+    const dirs = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW']
+    const cr = el('<div class="chips"></div>'); const fillChips = () => { cr.innerHTML = ''; for (const [k, l] of [['', 'Jede Richtung'], ...dirs.map((d) => [d, 'Wind ' + d + ' (Hang nach ' + d + ')'])]) { const b = el('<button class="chip' + (sDir === k ? ' on' : '') + '">' + (k ? 'Hang ' + k : l) + '</button>'); b.onclick = () => { sDir = k; fillChips(); list() }; cr.appendChild(b) } }
+    fillChips(); v.appendChild(el('<div class="dim" style="font-size:12px;margin:6px 0 0">Wind-Hang: die Richtung, in die der Startplatz schaut (aus der Datenbank, nicht überall vorhanden).</div>')); v.appendChild(cr)
+    const rc = el('<div class="chips"></div>'); const fillR = () => { rc.innerHTML = ''; for (const [k, l] of [[0, 'Überall'], [25, '25 km'], [50, '50 km'], [100, '100 km']]) { const b = el('<button class="chip' + (sRad === k ? ' on' : '') + '">' + l + '</button>'); b.onclick = () => { if (k && !myPos) { toast('Erst auf der Karte den Standort bestimmen (Standort-Knopf)'); return } sRad = k; fillR(); list() }; rc.appendChild(b) } }
+    fillR(); v.appendChild(rc)
+    if (!myPos && window.Android && Android.locate) { const lb = el('<button class="btn ghost sm" style="margin-top:8px">📍 Standort für Entfernung bestimmen</button>'); lb.onclick = () => { toast('Standort wird bestimmt …'); Android.locate() }; v.appendChild(lb) }
+    const out = el('<div></div>'); v.appendChild(out)
+    function list() {
+      const q = norm(sQ.trim()); let res = FBSites.all().filter((x) => x.t === 'T')
+      if (q) res = res.filter((x) => norm(x.n).includes(q))
+      if (sDir) res = res.filter((x) => x.h && x.h.split(',').map((t) => t.trim()).includes(sDir))
+      if (myPos) res.forEach((x) => (x._d = FBSites.dist(myPos.la, myPos.lo, x.la, x.lo)))
+      if (sRad && myPos) res = res.filter((x) => x._d <= sRad * 1000)
+      res.sort((x, y) => (myPos ? x._d - y._d : x.n.localeCompare(y.n)))
+      out.innerHTML = '<div class="dim" style="margin:8px 0">' + res.length + ' Startplätze' + (res.length > 60 ? ' – die ersten 60' : '') + (myPos ? ' · nach Entfernung' : ' · alphabetisch') + '</div>'
+      for (const x of res.slice(0, 60)) {
+        const b = el('<button class="mrow" style="width:100%;text-align:left"><div style="flex:1"><b>' + esc(x.n) + '</b><div class="dim" style="font-size:13px">' + (x.h ? 'Hang ' + esc(x.h) : 'Richtung unbekannt') + (x._d != null && myPos ? ' · ' + (x._d < 10000 ? (x._d / 1000).toFixed(1) : Math.round(x._d / 1000)) + ' km' : '') + '</div></div></button>')
+        b.onclick = () => { dbFocus = x; placeMode = 'db'; render() }
+        out.appendChild(b)
+      }
+    }
+    inp.oninput = () => { sQ = inp.value; list() }
+    list()
+  }
+
   function viewPlaces(v) {
-    v.appendChild(chipRow([['db', 'Karte'], ['site', 'Meine Starts'], ['landing', 'Meine Landungen'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
+    v.appendChild(chipRow([['db', 'Karte'], ['find', 'Suche'], ['site', 'Meine Starts'], ['landing', 'Meine Landungen'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
     if (placeMode === 'db') { viewDbMap(v); return }
+    if (placeMode === 'find') { viewSiteSearch(v); return }
     if (!mem.length) { v.innerHTML += '<div class="empty">Noch keine Flüge.</div>'; return }
     const land = placeMode === 'landing', sites = new Map(), none = placeMode === 'area' ? 'Ohne Gebiet' : 'Ohne Ort'
     const pl = (r) => (land ? [r.summary.landingLat, r.summary.landingLon] : [r.summary.takeoffLat, r.summary.takeoffLon])
