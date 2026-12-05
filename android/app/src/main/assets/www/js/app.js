@@ -502,7 +502,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (sheetOpen) { closeSheet(); return true } if (cur) { closeDetail(); return true } return false }
+  window.onBack = () => { if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }
@@ -570,8 +570,8 @@
     let spi = 2; try { const k = SPD.indexOf(+localStorage.getItem('fb_speed')); if (k >= 0) spi = k } catch (e) {}
     const spdTxt = () => (spd.textContent = '⏩ ' + SPD[spi] + '×')
     spdTxt()
-    const pv = el('<button class="btn ghost sm">👁 Pilot</button>')
-    row.append(play, spd, pv, reset, zi, zo, hi, lo, sat); body.appendChild(row)
+    const pv = el('<button class="btn ghost sm">👁 Pilot</button>'), fsb = el('<button class="btn ghost sm">⛶ Vollbild</button>')
+    row.append(play, spd, pv, fsb, reset, zi, zo, hi, lo, sat); body.appendChild(row)
     const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl)
     const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Regler = Zeitpunkt · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
     let v = null, token = cur
@@ -600,6 +600,23 @@
     play.onclick = () => { v.speed = SPD[spi]; const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
     sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
     pv.onclick = () => { if (!v || !v.setMode) return; const p = v.getMode() !== 'pilot'; v.setMode(p ? 'pilot' : 'orbit'); pv.textContent = p ? '🛰 Außen' : '👁 Pilot'; hi.disabled = lo.disabled = p }
+    // Vollbild: Ansicht füllt den ganzen Bildschirm, Bedienung liegt unten darüber
+    let fs = false, bar = null, xb = null
+    const setFs = (on) => {
+      if (on === fs) return
+      fs = on; cur.fs3d = on
+      if (on) {
+        wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); xb = el('<button class="btn sm v3x">✕ Beenden</button>')
+        xb.onclick = () => setFs(false); wrap.append(xb, bar); bar.append(row, sl)
+        fsb.textContent = '⛶ Normal'
+      } else {
+        wrap.classList.remove('v3fs'); body.insertBefore(row, help); body.insertBefore(sl, help)
+        if (bar) bar.remove(); if (xb) xb.remove(); bar = xb = null; fsb.textContent = '⛶ Vollbild'
+      }
+      requestAnimationFrame(() => { if (v) v.resize() }); setTimeout(() => { if (v) v.resize() }, 250)
+    }
+    fsb.onclick = () => setFs(!fs)
+    cur.exitFs3d = () => { if (fs) { setFs(false); return true } return false }
     reset.onclick = () => v.resetView(); zi.onclick = () => v.zoomBy(1.25); zo.onclick = () => v.zoomBy(0.8)
     hi.onclick = () => v.exaggerate && v.exaggerate(1.3); lo.onclick = () => v.exaggerate && v.exaggerate(1 / 1.3)
     requestAnimationFrame(() => v && v.resize())
