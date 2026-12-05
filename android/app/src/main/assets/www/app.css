@@ -118,3 +118,13 @@ canvas.map,canvas.chart{background:var(--map)}
 .months{display:flex;align-items:flex-end;gap:4px;height:56px;margin:8px 0}.months span{flex:1;background:var(--edge);border-radius:3px;min-height:2px}.months span.now{background:var(--ink)}
 .mrow{display:flex;justify-content:space-between;align-items:center;min-height:var(--tipp);padding:10px 0;border-bottom:1px solid var(--line);font-weight:600;width:100%;background:none;color:var(--fg);text-align:left;border-left:0;border-right:0;border-top:0;font-size:1rem}
 .mrow span{color:var(--dim);font-weight:400}
+
+.swrap{background:var(--danger)}
+.swrap .card{background:var(--bg)}
+.swbg{color:#fff}
+.sm2{font-size:.84rem;font-weight:500}
+.fl .t{font-size:1.1rem}
+.fnums{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;color:var(--ink)}
+.fnums b{font-family:BarlowSC,Barlow;font-size:1.3rem;font-weight:700}.fnums small{color:var(--dim);font-size:.84rem}
+.chip.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.card.fl{padding:14px 0}

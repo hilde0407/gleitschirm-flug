@@ -347,9 +347,10 @@
 
   function flightCard(r, swipe) {
     const s = r.summary, ar = areaName(r)
-    const c = el('<div class="card fl"><div class="row sp"><span class="t">' + (selMode ? '<span style="margin-right:8px">' + (sel.has(r.id) ? '☑' : '☐') + '</span>' : '') + esc(r.site || 'Ohne Ort') + '</span><span class="dim">' + fmtDate(s.takeoffTimeMs) + ' ' + fmtTime(s.takeoffTimeMs) + '</span></div>' +
-      '<div class="row sp dim"><span>' + fmtDur(s.durationS) + ' · ' + km(s.trackLengthM) + ' · max ' + Math.round(s.maxAlt) + ' m</span><span>' + s.thermalCount + ' Thermik' + (s.thermalCount === 1 ? '' : 'en') + '</span></div>' +
-      (ar || r.glider || r.landing ? '<div class="dim">' + esc([ar, r.glider, r.landing ? 'Landung: ' + r.landing : ''].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>')
+    const th = s.thermalCount ? '<span><b>' + s.thermalCount + '</b><small> Thermik' + (s.thermalCount === 1 ? '' : 'en') + '</small></span>' : ''
+    const c = el('<div class="card fl"><div class="row sp"><span class="t">' + (selMode ? '<span style="margin-right:8px">' + (sel.has(r.id) ? '☑' : '☐') + '</span>' : '') + esc(r.site || 'Ohne Ort') + '</span><span class="dim sm2">' + fmtDate(s.takeoffTimeMs) + ' · ' + fmtTime(s.takeoffTimeMs) + '</span></div>' +
+      '<div class="fnums"><span><b>' + fmtDur(s.durationS) + '</b></span><span><b>' + num(s.trackLengthM / 1000, 1) + '</b><small> km</small></span><span><b>' + Math.round(s.maxAlt) + '</b><small> m max</small></span>' + th + '</div>' +
+      (ar || r.glider || r.landing ? '<div class="dim sm2">' + esc([ar, r.glider, r.landing ? 'Landung: ' + r.landing : ''].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>')
     c.onclick = () => { if (c._sw) { c._sw = false; return } if (selMode) { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); render() } else openDetail(r.id) }
     if (!swipe || selMode) return c
     // Nach links wischen = löschen (mit Rückfrage)
