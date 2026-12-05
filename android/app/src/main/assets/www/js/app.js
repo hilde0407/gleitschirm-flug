@@ -286,15 +286,15 @@
   // ---------- Ansichten ----------
   let tab = 'start', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'db'
   let listGroup = 'log', search = '', selMode = false; const sel = new Set(); let openTrip = null
-  const TABS = { start: 'Cockpit', flights: 'Flugbuch', trips: 'Reisen', sitedb: 'Platzdatenbank', gear: 'Ausrüstung', stats: 'Statistik', places: 'Plätze', more: 'Mehr' }
+  const TABS = { start: 'Cockpit', flights: 'Flugbuch', trips: 'Reisen', sitedb: 'Platzdatenbank', gear: 'Ausrüstung', pilot: 'Pilot', stats: 'Statistik', places: 'Plätze', more: 'Mehr' }
 
   function render() {
-    const sub = tab === 'more' || tab === 'trips' || tab === 'sitedb' || tab === 'gear'
+    const sub = tab === 'more' || tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'pilot'
     const hl = sub ? 'start' : tab
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === hl))
     $('#title').textContent = TABS[tab]
     $('#sub').textContent = tab === 'start' ? dateLine() : ''
-    const bk = $('#back'); bk.hidden = !sub; bk.onclick = () => { tab = tab === 'trips' || tab === 'sitedb' || tab === 'gear' ? 'more' : 'start'; render() }
+    const bk = $('#back'); bk.hidden = !sub; bk.onclick = () => { tab = tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'pilot' ? 'more' : 'start'; render() }
     const tb = $('#topbtns'); tb.innerHTML = ''
     if (tab === 'start') { const g = el('<button class="ibtn" aria-label="Mehr">' + ICO.gear + '</button>'); g.onclick = () => { tab = 'more'; render() }; tb.appendChild(g) }
     if (tab === 'flights') {
@@ -304,7 +304,7 @@
     const v = $('#view'); v.innerHTML = ''; v.scrollTop = 0
     document.querySelectorAll('.selbar').forEach((x) => x.remove())
     if (placeMap) placeMap = null
-    ;({ start: viewStart, flights: viewFlights, trips: viewTrips, sitedb: viewSiteDb, gear: viewGear, stats: viewStats, places: viewPlaces, more: viewMore })[tab](v)
+    ;({ start: viewStart, flights: viewFlights, trips: viewTrips, sitedb: viewSiteDb, gear: viewGear, pilot: viewPilot, stats: viewStats, places: viewPlaces, more: viewMore })[tab](v)
     resolveCells()
   }
   const ICO = {
@@ -397,12 +397,42 @@
   }
   const stateOf = (it) => { let s = 'ok'; for (const t of it.tasks || []) { const x = taskState(it, t).state; if (x === 'over') return 'over'; if (x === 'soon') s = 'soon' } return s }
   const dueTxt = (it, t) => { const o = taskState(it, t), p = []; if (o.dueMs) p.push((o.state === 'over' && o.dueMs < Date.now() ? 'überfällig seit ' : 'fällig ') + fmtDate(o.dueMs)); if (o.hoursLeft != null) p.push(o.hoursLeft > 0 ? 'noch ' + num(o.hoursLeft, 0) + ' h' : (num(-o.hoursLeft, 0) + ' h drüber')); return p.join(' · ') || 'ohne Frist' }
-  const gearAlerts = () => { const out = []; for (const it of GEAR()) for (const t of it.tasks || []) { const x = taskState(it, t); if (x.state !== 'ok') out.push({ it, t, state: x.state, txt: dueTxt(it, t) }) } return out.sort((a, b) => (a.state === 'over' ? 0 : 1) - (b.state === 'over' ? 0 : 1)) }
+  const gearAlerts = () => { const out = pilotAlerts(); for (const it of GEAR()) for (const t of it.tasks || []) { const x = taskState(it, t); if (x.state !== 'ok') out.push({ it, t, state: x.state, txt: dueTxt(it, t) }) } return out.sort((a, b) => (a.state === 'over' ? 0 : 1) - (b.state === 'over' ? 0 : 1)) }
   const gearSub = () => { const al = gearAlerts().length, n = GEAR().length; return n ? n + ' Teile' + (al ? ' · ' + al + ' fällig' : '') : 'Schirm, Gurtzeug, Rettung …' }
+  // ----- Pilot -----
+  const PILOT = () => SET().pilot || {}
+  const pilotSub = () => { const p = PILOT(); return p.n ? p.n + (p.l ? ' · Lizenz ' + p.l : '') : 'Name, Lizenz, Versicherung, Notfall' }
+  const dayMs = (iso) => new Date(iso + 'T12:00:00').getTime()
+  const PDATES = [['mv', 'Vereins-/DHV-Mitgliedschaft'], ['iv', 'Haftpflichtversicherung'], ['lv', 'Lizenz / Gesundheit']]
+  function pilotAlerts() {
+    const p = PILOT(), out = []
+    for (const [k, name] of PDATES) { if (!p[k]) continue; const d = (dayMs(p[k]) - Date.now()) / 864e5; if (d <= 30) out.push({ it: { name: 'Pilot' }, t: { name }, state: d < 0 ? 'over' : 'soon', txt: (d < 0 ? 'abgelaufen am ' : 'läuft ab am ') + fmtDate(dayMs(p[k])) }) }
+    return out
+  }
+  async function pilotEdit(part) {
+    const p = PILOT(), f = part === 1
+      ? [{ id: 'n', label: 'Name', value: p.n || '' }, { id: 'b', label: 'Geburtsdatum', type: 'date', value: p.b || '' }, { id: 'l', label: 'Lizenznummer', value: p.l || '' }, { id: 'lt', label: 'Lizenzart (z. B. A-Schein, B-Schein, Tandem)', value: p.lt || '' }, { id: 'ld', label: 'Lizenz ausgestellt am', type: 'date', value: p.ld || '' }, { id: 'lv', label: 'Lizenz/Gesundheit gültig bis (Erinnerung)', type: 'date', value: p.lv || '' }, { id: 'v', label: 'Verein / Verband', value: p.v || '' }, { id: 'mv', label: 'Mitgliedschaft gültig bis (Erinnerung)', type: 'date', value: p.mv || '' }, { id: 's', label: 'Flugschule', value: p.s || '' }]
+      : [{ id: 'ins', label: 'Haftpflichtversicherung (Gesellschaft)', value: p.ins || '' }, { id: 'ip', label: 'Policen-Nr.', value: p.ip || '' }, { id: 'iv', label: 'Versicherung gültig bis (Erinnerung)', type: 'date', value: p.iv || '' }, { id: 'en', label: 'Notfallkontakt (Name)', value: p.en || '' }, { id: 'ep', label: 'Notfallkontakt (Telefon)', type: 'tel', value: p.ep || '' }, { id: 'ei', label: 'Notfallinfo (z. B. Blutgruppe, Allergien)', value: p.ei || '' }, { id: 'pn', label: 'Weitere Notiz', value: p.pn || '' }]
+    const o = await form(part === 1 ? 'Pilot: Person und Lizenz' : 'Pilot: Versicherung und Notfall', f, 'Speichern')
+    if (!o) return
+    setSet((s) => { s.pilot = Object.assign({}, s.pilot || {}, o) }); gearRemind(); render()
+  }
+  function viewPilot(v) {
+    const p = PILOT(), row = (l, t) => (t ? '<div class="row sp" style="padding:6px 0;border-bottom:1px solid #ffffff14"><span class="dim">' + l + '</span><b style="text-align:right">' + esc(t) + '</b></div>' : '')
+    const dt = (i) => (i ? fmtDate(dayMs(i)) : '')
+    const al = pilotAlerts(); if (al.length) v.appendChild(el('<div class="card" style="border:1px solid #ffb70388"><b>Fällig</b>' + al.map((x) => '<div class="dim" style="margin-top:4px"><span style="color:' + (x.state === 'over' ? 'var(--down)' : '#ffb703') + '">▲</span> ' + esc(x.t.name) + ' – ' + x.txt + '</div>').join('') + '</div>'))
+    const hrs = mem.reduce((x, r) => x + r.summary.durationS, 0) / 3600
+    const c1 = el('<div class="card"><div class="row sp"><b>Person und Lizenz</b><button class="btn ghost sm" id="pe1">Bearbeiten</button></div>' + (row('Name', p.n) + row('Geburtsdatum', dt(p.b)) + row('Lizenznummer', p.l) + row('Lizenzart', p.lt) + row('Ausgestellt', dt(p.ld)) + row('Gültig bis', dt(p.lv)) + row('Verein / Verband', p.v) + row('Mitglied bis', dt(p.mv)) + row('Flugschule', p.s) || '<div class="dim" style="margin-top:8px">Noch nichts eingetragen.</div>') + '<div class="dim" style="margin-top:8px;font-size:13px">' + mem.length + ' Flüge · ' + num(hrs, 1) + ' Flugstunden im Flugbuch</div></div>')
+    const c2 = el('<div class="card"><div class="row sp"><b>Versicherung und Notfall</b><button class="btn ghost sm" id="pe2">Bearbeiten</button></div>' + (row('Versicherung', p.ins) + row('Policen-Nr.', p.ip) + row('Gültig bis', dt(p.iv)) + row('Notfallkontakt', p.en) + row('Telefon', p.ep) + row('Notfallinfo', p.ei) + row('Notiz', p.pn) || '<div class="dim" style="margin-top:8px">Noch nichts eingetragen.</div>') + '</div>')
+    v.append(c1, c2)
+    $('#pe1', c1).onclick = () => pilotEdit(1); $('#pe2', c2).onclick = () => pilotEdit(2)
+    v.appendChild(el('<p class="dim" style="font-size:13px">Die Daten bleiben auf deinem Handy, sind in der Sicherung enthalten und erscheinen im Flugbuch-PDF. Läuft Mitgliedschaft, Versicherung oder Lizenz in 30 Tagen ab, erinnert dich die App.</p>'))
+  }
   const hash = (s) => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 100000 }
   /** Erinnerungen als Systembenachrichtigung ansetzen: 14 Tage vorher und am Fälligkeitstag, jeweils 9 Uhr */
   function gearRemind() {
     if (!(window.Android && Android.remind)) return
+    for (const [k, name] of PDATES) { const iso = PILOT()[k], id = hash('pilot' + k) * 2, at = (ms) => { const d = new Date(ms); d.setHours(9, 0, 0, 0); return d.getTime() }; try { Android.remind(id, 'Pilot: ' + name, iso ? 'läuft ab am ' + fmtDate(dayMs(iso)) : '', iso ? at(dayMs(iso) - 30 * 864e5) : 0); Android.remind(id + 1, 'Pilot: ' + name, 'läuft heute ab', iso ? at(dayMs(iso)) : 0) } catch (e) { /* egal */ } }
     for (const it of GEAR()) for (const t of it.tasks || []) {
       const id = hash(it.id + t.id) * 2, x = t.months ? taskState(it, t).dueMs : null
       const at = (ms) => { const d = new Date(ms); d.setHours(9, 0, 0, 0); return d.getTime() }
@@ -459,9 +489,8 @@
   async function exportPdf(sharing) {
     if (!mem.length) return toast('Noch keine Flüge')
     const sets = SET(), pl = sets.pilot || {}
-    const o = await form('Flugbuch als PDF', [{ id: 'n', label: 'Name des Piloten', value: pl.n || '' }, { id: 'l', label: 'Lizenz-Nr. (optional)', value: pl.l || '' }], 'Erzeugen')
-    if (!o) return
-    setSet((s) => { s.pilot = { n: o.n, l: o.l } })
+    let o = { n: pl.n || '', l: pl.l || '' }
+    if (!o.n) { const q = await form('Flugbuch als PDF', [{ id: 'n', label: 'Name des Piloten (wird im Pilotenprofil gespeichert)', value: '' }, { id: 'l', label: 'Lizenz-Nr. (optional)', value: pl.l || '' }], 'Erzeugen'); if (!q) return; o = q; setSet((s) => { s.pilot = Object.assign({}, s.pilot || {}, q) }) }
     const asc = [...mem].sort((x, y) => x.summary.takeoffTimeMs - y.summary.takeoffTimeMs), rows = []
     let nr = 0, carry = 0, yr = null, ysum = 0
     const flush = () => { if (yr == null) return; rows.push({ cells: ['', 'Summe ' + yr, '', '', '', '', '', hm(ysum) + ' h', ''], bold: true, fill: true }); rows.push({ cells: ['', 'Übertrag gesamt', '', '', '', '', '', hm(carry) + ' h', ''], bold: true, fill: true }) }
@@ -472,7 +501,7 @@
       rows.push({ cells: [String(nr), fmtDate(s.takeoffTimeMs), hmm(s.takeoffTimeMs), hmm(s.landingTimeMs), r.site || '', r.landing || '', r.glider || '', hm(s.durationS) + ' h', r.note || ''] })
     }
     flush()
-    const pdf = FBPDF.table({ title: 'Flugbuch', sub: (o.n ? o.n + (o.l ? ' · Lizenz ' + o.l : '') + ' · ' : '') + nr + ' Flüge · ' + hm(carry) + ' h · Stand ' + fmtDate(Date.now()), foot: 'Erstellt mit Flugbuch', sign: 'Unterschrift', rows,
+    const pdf = FBPDF.table({ title: 'Flugbuch', sub: (o.n ? o.n + (o.l ? ' · Lizenz ' + o.l : '') + (pl.v ? ' · ' + pl.v : '') + ' · ' : '') + nr + ' Flüge · ' + hm(carry) + ' h · Stand ' + fmtDate(Date.now()), foot: 'Erstellt mit Flugbuch', sign: 'Unterschrift', rows,
       cols: [{ h: 'Nr.', w: 36, align: 'r' }, { h: 'Datum', w: 62 }, { h: 'Start', w: 38 }, { h: 'Landung', w: 44 }, { h: 'Startplatz', w: 150 }, { h: 'Landeplatz', w: 130 }, { h: 'Schirm', w: 110 }, { h: 'Dauer', w: 50, align: 'r' }, { h: 'Bemerkung', w: 162 }] })
     const name = 'Flugbuch-' + new Date().toISOString().slice(0, 10) + '.pdf', data = btoa(pdf)
     if (sharing) share(name, 'application/pdf', data)
@@ -509,6 +538,7 @@
     const row = (ic, t, sub, fn) => { const b = el('<button class="mrow"><i>' + ic + '</i><b>' + t + '</b><span>' + sub + '</span></button>'); b.onclick = fn; v.appendChild(b) }
     row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
     row('⛰', 'Platzdatenbank', (window.FBSites && FBSites.count() ? FBSites.count() + ' Plätze' : 'Start- und Landeplätze laden'), () => { tab = 'sitedb'; render() })
+    row('👤', 'Pilot', pilotSub(), () => { tab = 'pilot'; render() })
     row('🛠', 'Ausrüstung und Wartung', gearSub(), () => { tab = 'gear'; render() })
     row('✎', 'Flug von Hand eintragen', 'ohne GPS, z. B. ältere Flüge', manualFlight)
     row('▤', 'Flugbuch als PDF', 'speichern, drucken oder teilen', () => exportPdf(false))
@@ -990,7 +1020,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'more')) { tab = tab === 'trips' || tab === 'sitedb' || tab === 'gear' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
+  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'pilot' || tab === 'more')) { tab = tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'pilot' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }
