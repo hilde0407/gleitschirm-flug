@@ -602,16 +602,17 @@
     pv.onclick = () => { if (!v || !v.setMode) return; const p = v.getMode() !== 'pilot'; v.setMode(p ? 'pilot' : 'orbit'); pv.textContent = p ? '🛰 Außen' : '👁 Pilot'; hi.disabled = lo.disabled = p }
     // Vollbild: Ansicht füllt den ganzen Bildschirm, Bedienung liegt unten darüber
     let fs = false, bar = null
-    const fsb = el('<button class="v3ic" title="Vollbild">⛶</button>'); wrap.appendChild(fsb)
+    const ICO_FS = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>', ICO_X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+    const fsb = el('<button class="v3ic" title="Vollbild"></button>'); fsb.innerHTML = ICO_FS; wrap.appendChild(fsb)
     const setFs = (on) => {
       if (on === fs) return
       fs = on; cur.fs3d = on
       if (on) {
         wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); wrap.appendChild(bar); bar.append(row, sl)
-        fsb.textContent = '✕'; fsb.title = 'Vollbild beenden'
+        fsb.innerHTML = ICO_X; fsb.title = 'Vollbild beenden'
       } else {
         wrap.classList.remove('v3fs'); body.insertBefore(row, help); body.insertBefore(sl, help)
-        if (bar) bar.remove(); bar = null; fsb.textContent = '⛶'; fsb.title = 'Vollbild'
+        if (bar) bar.remove(); bar = null; fsb.innerHTML = ICO_FS; fsb.title = 'Vollbild'
       }
       requestAnimationFrame(() => { if (v) v.resize() }); setTimeout(() => { if (v) v.resize() }, 250)
     }
