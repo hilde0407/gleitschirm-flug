@@ -60,6 +60,11 @@
       if (/\.zip$/i.test(f.name)) { try { out.push(...(await expand(await unzip(f.bytes)))) } catch (e) { toast('ZIP nicht lesbar: ' + f.name) } }
       else if (/\.(igc|gpx)$/i.test(f.name)) out.push(f)
       else if (/\.json$/i.test(f.name)) out.push(f)
+      else { // Dateien mit ungewöhnlicher Endung (z. B. „….gpx_1“ von Messengern) am Inhalt erkennen
+        const head = textOf(f.bytes.subarray ? f.bytes.subarray(0, 4000) : f.bytes)
+        if (/<gpx[\s>]/i.test(head)) out.push({ name: f.name.replace(/\.[^.]*$/, '') + '.gpx', bytes: f.bytes })
+        else if (/^A[A-Z0-9]{3}/.test(head) && /\nB\d{6}|^HFDTE/m.test(head)) out.push({ name: f.name.replace(/\.[^.]*$/, '') + '.igc', bytes: f.bytes })
+      }
     }
     return out
   }
@@ -72,7 +77,7 @@
     const rec = Object.assign({
       id: 'f' + sum.takeoffTimeMs, name,
       fixes: fixes.map((f) => [f.t, +f.lat.toFixed(6), +f.lon.toFixed(6), Math.round(f.alt * 10) / 10]),
-      summary: sum, thermals: a.thermals, glides: a.glides,
+      summary: sum, thermals: a.thermals, glides: a.glides, soaring: a.soaring,
       site: FBCore.nearestSite(mem, sum.takeoffLat, sum.takeoffLon, 300) || '', glider: lastGlider(), note: '',
     }, extra || {})
     await save(rec); mem.push(rec)
