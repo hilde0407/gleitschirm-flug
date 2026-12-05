@@ -174,3 +174,7 @@ table.fc tr+tr td{border-top:1px solid var(--line)}
 .recb{overflow:visible}
 .recv>#rset{margin:0 14px 100px}
 .recv input[type=range]{width:100%}
+/* Dialoge: bei langen Formularen scrollen, Knöpfe bleiben unten sichtbar */
+.modal{overflow:hidden}
+.modal .card{max-height:calc(100vh - 60px);max-height:calc(100dvh - 60px);overflow-y:auto;-webkit-overflow-scrolling:touch}
+.modal .card>.row.sp:last-child{position:sticky;bottom:-1px;background:#13294a;padding:10px 0 4px;margin-top:8px;z-index:2}
