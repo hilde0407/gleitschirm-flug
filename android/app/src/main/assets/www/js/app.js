@@ -534,10 +534,29 @@
     await save(r); render(); toast('Gespeichert')
   }
 
+  // ----- Vorflug-Check -----
+  const CHECK_DEF = ['Wetter, Wind und Wolken geprüft', 'Luftraum und Sperrungen geprüft', 'Helm, Schuhe, Kleidung', 'Gurtzeug: Beinschlaufen und Brustgurt geschlossen', 'Rettungsgerät: Griff, Sicherung, Container', 'Leinen sortiert, keine Knoten', 'Kappe ausgelegt, Eintrittskanten offen', 'Karabiner zu, Tragegurte nicht verdreht, Bremsen frei', 'Windrichtung und Startstrecke frei', 'Vario/Uhr/Handy an, Aufzeichnung läuft']
+  const checkList = () => (Array.isArray(SET().check) && SET().check.length ? SET().check : CHECK_DEF)
+  function openCheck(then) {
+    const items = checkList(), done = new Set()
+    const m = el('<div class="modal" style="align-items:flex-start"><div class="card" id="ccard"></div></div>'); document.body.appendChild(m)
+    const draw = () => {
+      const c = $('#ccard', m)
+      c.innerHTML = '<div class="row sp"><b style="font-size:1.15rem">Vorflug-Check</b><span class="dim">' + done.size + ' / ' + items.length + '</span></div>' +
+        items.map((t, i) => '<label class="row" style="gap:12px;padding:10px 0;border-bottom:1px solid #ffffff14"><input type="checkbox" data-i="' + i + '"' + (done.has(i) ? ' checked' : '') + ' style="width:24px;height:24px;flex:none"><span style="' + (done.has(i) ? 'opacity:.5;text-decoration:line-through' : '') + '">' + esc(t) + '</span></label>').join('') +
+        '<div class="row sp" style="margin-top:8px"><button class="btn ghost" id="cedit">Liste ändern</button><button class="btn" id="cok">' + (then ? (done.size === items.length ? 'Fertig – weiter' : 'Weiter ohne Haken') : 'Schließen') + '</button></div>'
+      c.querySelectorAll('input[type=checkbox]').forEach((x) => (x.onchange = () => { x.checked ? done.add(+x.dataset.i) : done.delete(+x.dataset.i); draw() }))
+      $('#cok', c).onclick = () => { m.remove(); if (then) then() }
+      $('#cedit', c).onclick = async () => { const o = await form('Check-Liste (Punkte mit ; trennen, leer = Standard)', [{ id: 'l', label: 'Punkte', value: (Array.isArray(SET().check) && SET().check.length ? SET().check : []).join('; ') }], 'Speichern'); if (!o) return; const l = o.l.split(';').map((x) => x.trim()).filter(Boolean); setSet((s) => { s.check = l }); m.remove(); openCheck(then) }
+    }
+    draw()
+  }
+
   function viewMore(v) {
     const row = (ic, t, sub, fn) => { const b = el('<button class="mrow"><i>' + ic + '</i><b>' + t + '</b><span>' + sub + '</span></button>'); b.onclick = fn; v.appendChild(b) }
     row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
     row('⛰', 'Platzdatenbank', (window.FBSites && FBSites.count() ? FBSites.count() + ' Plätze' : 'Start- und Landeplätze laden'), () => { tab = 'sitedb'; render() })
+    row('✔', 'Vorflug-Check', 'Checkliste vor dem Start', () => openCheck())
     row('👤', 'Pilot', pilotSub(), () => { tab = 'pilot'; render() })
     row('🛠', 'Ausrüstung und Wartung', gearSub(), () => { tab = 'gear'; render() })
     row('✎', 'Flug von Hand eintragen', 'ohne GPS, z. B. ältere Flüge', manualFlight)
@@ -722,7 +741,14 @@
     else if (statFilter.startsWith('t:')) { const t = tl.find((x) => x.id === statFilter.slice(2)); list = t ? t.items : [] ; if (!t) statFilter = 'all' }
     v.appendChild(chipRow([['all', 'Alle'], ...years.map((y) => ['y:' + y, y])], statFilter, (k) => { statFilter = k; render() }))
     if (tl.length) v.appendChild(chipRow(tl.slice(0, 8).map((t) => ['t:' + t.id, FBGroups.tripTitle(t, FBGroups.tripArea(t, c.areas, c.cells))]), statFilter, (k) => { statFilter = k; render() }))
-    v.appendChild(el('<div>' + totals(list) + '</div>')); v.appendChild(el('<div style="height:12px"></div>'))
+    v.appendChild(el('<div>' + totals(list) + '</div>'))
+    {
+      const mo = FBCore.Stats.byMonth(list); const now0 = new Date(), ms = []
+      for (let i = 11; i >= 0; i--) { const d = new Date(now0.getFullYear(), now0.getMonth() - i, 1), k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'), f = mo.find((x) => x.key === k); ms.push({ k, l: d.toLocaleDateString('de-DE', { month: 'short' }), h: f ? f.hours : 0, n: f ? f.flights : 0 }) }
+      const mx = Math.max(0.1, ...ms.map((x) => x.h))
+      if (ms.some((x) => x.h > 0)) v.appendChild(el('<div class="card"><b>Flugstunden pro Monat</b><div style="display:flex;align-items:flex-end;gap:4px;height:110px;margin-top:10px">' + ms.map((x) => '<div style="flex:1;text-align:center"><div style="height:' + Math.round(x.h / mx * 80) + 'px;min-height:' + (x.h > 0 ? 3 : 0) + 'px;background:var(--acc);border-radius:4px 4px 0 0"></div><div class="dim" style="font-size:10px;margin-top:3px">' + x.l + '</div><div style="font-size:10px">' + (x.h > 0 ? num(x.h, 1) : '') + '</div></div>').join('') + '</div><div class="dim" style="font-size:12px;margin-top:6px">letzte 12 Monate, Stunden</div></div>'))
+    }
+    v.appendChild(el('<div style="height:12px"></div>'))
     v.appendChild(chipRow([['year', 'Jahr'], ['month', 'Monat'], ['day', 'Tag'], ['site', 'Ort'], ['area', 'Gebiet'], ['trip', 'Reise'], ['glider', 'Schirm']], statGroup, (k) => { statGroup = k; render() }))
     let rows
     if (['day', 'site', 'area', 'trip'].includes(statGroup)) rows = FBGroups.group(list, statGroup, c).map((g) => ({ key: g.title, flights: g.sum.flights, hours: g.sum.hours, trackKm: g.sum.km, maxAlt: g.sum.maxAlt }))
@@ -781,9 +807,9 @@
       if (landing) { try { ldata = await get(landing.la, landing.lo) } catch (e) { ldata = null } }
       const A = FBWeather.assess(site, data, ldata), dot = (t) => '<i class="dt ' + t + '"></i>'
       let h = '<div class="cond-h" style="border-color:var(--acc)"><span>Tagesverlauf</span><span class="dim">' + (A.best ? 'Beste Zeit ' + A.best.from + '–' + A.best.to + ' Uhr' + (A.best.ok ? '' : ' (mit Vorsicht)') : 'kein gutes Fenster') + '</span></div>'
-      h += '<table class="fc"><tr><th>Uhr</th><th>Start</th><th>Flug (' + A.level + ' hPa)</th><th>Landung</th></tr>'
+      h += '<table class="fc"><tr><th>Uhr</th><th>Himmel</th><th>Start</th><th>Flug (' + A.level + ' hPa)</th><th>Landung</th></tr>'
       for (const r of A.rows) {
-        h += '<tr><td><b>' + r.hour + '</b></td><td>' + dot(r.start) + Math.round(r.w) + '/' + Math.round(r.g) + ' ' + FBWeather.dirTxt(r.dir) + '</td><td>' + dot(r.flight) + Math.round(r.ws) + ' km/h' + (r.blh != null ? ' · ' + Math.round(r.blh / 100) * 100 + ' m' : '') + '</td><td>' + dot(r.land) + Math.round(r.lw) + '/' + Math.round(r.lg) + '</td></tr>'
+        h += '<tr><td><b>' + r.hour + '</b></td><td style="white-space:nowrap">' + FBWeather.sky(r.cloud, r.rain) + ' ' + Math.round(r.temp) + '°' + (r.rain > 0.2 ? '<br><small>' + num(r.rain, 1) + ' mm</small>' : '') + '</td><td>' + dot(r.start) + Math.round(r.w) + '/' + Math.round(r.g) + ' ' + FBWeather.dirTxt(r.dir) + '</td><td>' + dot(r.flight) + Math.round(r.ws) + ' km/h' + (r.blh != null ? ' · ' + Math.round(r.blh / 100) * 100 + ' m' : '') + '</td><td>' + dot(r.land) + Math.round(r.lw) + '/' + Math.round(r.lg) + '</td></tr>'
       }
       h += '</table><div class="dim" style="font-size:11px;margin-top:6px">Start: Bodenwind/Böen km/h und Richtung · Flug: Wind in etwa 400 m über dem Start, Grenzschichthöhe als Thermik-Anhalt · Landung: ' + (landing ? 'Wind am Landeplatz „' + esc(landing.n) + '“' : 'Wind am Platz') + '. Prognosen sind unsicher; Höhenwind, Thermik und Lage vor Ort immer selbst prüfen.</div>'
       box.innerHTML = h
@@ -839,7 +865,7 @@
       try {
         const o = await conditions(hit); if (sel !== hit) return
         const c = o.c, cl = { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[o.tone]
-        $('#cond', info).innerHTML = '<div class="cond-h" style="border-color:' + cl + '"><span style="color:' + cl + '">● ' + ({ ok: 'Bedingungen gut', warn: 'Vorsicht', bad: 'Ungünstig' }[o.tone]) + '</span><span class="dim">jetzt</span></div><div class="tiles" style="grid-template-columns:repeat(3,1fr);margin-top:8px"><div class="tile"><b>' + Math.round(c.wind_speed_10m) + '<small> km/h</small></b><span>Wind aus ' + dirTxt(c.wind_direction_10m) + '</span></div><div class="tile"><b>' + Math.round(c.wind_gusts_10m) + '<small> km/h</small></b><span>Böen</span></div><div class="tile"><b>' + Math.round(c.temperature_2m) + '<small> °C</small></b><span>' + Math.round(c.cloud_cover) + ' % Wolken</span></div></div><div style="margin-top:8px">' + o.hints.map(esc).join(' · ') + '</div><div class="dim" style="font-size:11px;margin-top:8px">Bodenwind laut Wettermodell (Open-Meteo) am Platz. Keine Flugfreigabe: Höhenwind, Thermik und die Lage vor Ort selbst beurteilen.</div><button class="btn ghost" id="fcb" style="width:100%;margin-top:10px">Tagesverlauf: Start · Flug · Landung</button><div id="fcbox" style="margin-top:10px"></div>'
+        $('#cond', info).innerHTML = '<div class="cond-h" style="border-color:' + cl + '"><span style="color:' + cl + '">● ' + ({ ok: 'Bedingungen gut', warn: 'Vorsicht', bad: 'Ungünstig' }[o.tone]) + '</span><span class="dim">jetzt</span></div><div class="tiles" style="grid-template-columns:repeat(3,1fr);margin-top:8px"><div class="tile"><b>' + Math.round(c.wind_speed_10m) + '<small> km/h</small></b><span>Wind aus ' + dirTxt(c.wind_direction_10m) + '</span></div><div class="tile"><b>' + Math.round(c.wind_gusts_10m) + '<small> km/h</small></b><span>Böen</span></div><div class="tile"><b>' + Math.round(c.temperature_2m) + '<small> °C</small></b><span>' + FBWeather.sky(c.cloud_cover, c.precipitation) + ' ' + Math.round(c.cloud_cover) + ' % Wolken' + (c.precipitation > 0.1 ? ' · Regen ' + num(c.precipitation, 1) + ' mm' : '') + '</span></div></div><div style="margin-top:8px">' + o.hints.map(esc).join(' · ') + '</div><div class="dim" style="font-size:11px;margin-top:8px">Bodenwind laut Wettermodell (Open-Meteo) am Platz. Keine Flugfreigabe: Höhenwind, Thermik und die Lage vor Ort selbst beurteilen.</div><button class="btn ghost" id="fcb" style="width:100%;margin-top:10px">Tagesverlauf: Start · Flug · Landung</button><div id="fcbox" style="margin-top:10px"></div>'
         $('#fcb', info).onclick = () => { $('#fcb', info).hidden = true; forecastPanel(hit, $('#fcbox', info)) }
       } catch (e) { const cd = $('#cond', info); if (cd) cd.textContent = 'Bedingungen nicht verfügbar: ' + e.message }
     }
@@ -1245,7 +1271,8 @@
       } else if (lastOn !== false || lastN !== st.file) {
         const left = st.file > 100
         b.innerHTML = (left ? '<div class="card"><b>Gespeicherte Aufzeichnung gefunden</b><div class="dim">Die letzte Aufzeichnung wurde noch nicht als Flug gespeichert.</div><div class="row" style="margin-top:8px"><button class="btn" id="rsv">Als Flug speichern</button><button class="btn ghost" id="rdi">Verwerfen</button></div></div>' : '') +
-          '<div class="card"><b>Neue Aufzeichnung</b><div class="dim" style="margin:4px 0 10px">Starte kurz vor dem Start am Startplatz. Die App zeichnet GPS-Position und Höhe jede Sekunde auf; Start, Landung, Thermik und Hangflug werden danach automatisch erkannt. Beim ersten Mal fragt Android nach der Standortfreigabe.</div><button class="btn rstart" id="rgo">● Aufzeichnung starten</button></div>'
+          '<div class="card"><b>Neue Aufzeichnung</b><div class="dim" style="margin:4px 0 10px">Starte kurz vor dem Start am Startplatz. Die App zeichnet GPS-Position und Höhe jede Sekunde auf; Start, Landung, Thermik und Hangflug werden danach automatisch erkannt. Beim ersten Mal fragt Android nach der Standortfreigabe.</div><button class="btn ghost" id="rchk" style="width:100%;margin-bottom:8px">✔ Vorflug-Check</button><button class="btn rstart" id="rgo">● Aufzeichnung starten</button></div>'
+        $('#rchk', b).onclick = () => openCheck()
         $('#rgo', b).onclick = async () => { if (left && !(await ask('Die gespeicherte Aufzeichnung bleibt erhalten und wird mit der neuen verbunden. Trotzdem starten?', 'Starten', false))) return; Android.recStart(); setTimeout(paint, 700) }
         if (left) { $('#rsv', b).onclick = () => finish(); $('#rdi', b).onclick = async () => { if (await ask('Aufzeichnung wirklich verwerfen?', 'Verwerfen', true)) { Android.recDiscard(); lastOn = null; paint() } } }
       }

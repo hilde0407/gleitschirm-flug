@@ -55,7 +55,7 @@
       if (lr > 0.2) { ld = 'bad'; ln.push('Regen') }
       out.push({
         time: h.time[i], hour: +String(h.time[i]).slice(11, 13), start: st, flight: fl, land: ld, all: worst(st, fl, ld),
-        w, g, dir: d, ws, lvl: lv[0], blh, cape, cloud: h.cloud_cover[i], temp: h.temperature_2m[i], lw, lg,
+        w, g, dir: d, rain, ws, lvl: lv[0], blh, cape, cloud: h.cloud_cover[i], temp: h.temperature_2m[i], lw, lg,
         notes: { start: sn, flight: fn, land: ln },
       })
     }
@@ -66,6 +66,8 @@
     }
     return { rows: out, level: lv[0], best: best && best.s >= 2 ? { from: out[best.a].hour, to: out[best.b].hour + 1, ok: out.slice(best.a, best.b + 1).every((r) => r.all === 'ok') } : null }
   }
-  root.FBWeather = { url, inD2, assess, levelFor, dirTxt }
+  /** Himmel als Symbol: Regen, Bewölkung */
+  const sky = (cloud, rain) => (rain >= 2 ? '⛈' : rain > 0.2 ? '🌧' : cloud >= 85 ? '☁️' : cloud >= 55 ? '⛅' : cloud >= 20 ? '🌤' : '☀️')
+  root.FBWeather = { sky, url, inD2, assess, levelFor, dirTxt }
   if (typeof module !== 'undefined') module.exports = root.FBWeather
 })(typeof window !== 'undefined' ? window : globalThis)
