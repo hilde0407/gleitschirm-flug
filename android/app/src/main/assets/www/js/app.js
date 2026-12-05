@@ -69,6 +69,9 @@
     return out
   }
 
+  /** Name aus der Platzdatenbank (leer, wenn keiner nah genug ist). */
+  const dbName = (lat, lon, kind, maxM) => { try { const x = window.FBSites && FBSites.nearest(lat, lon, kind, maxM); return x ? x.n : '' } catch (e) { return '' } }
+
   /** Fixes auswerten und speichern. extra: z. B. {mtId, site}. Gibt 'added' | 'dup' | 'bad' zurück. */
   async function addFlight(name, fixes, extra) {
     if (fixes.length < 20) return 'bad'
@@ -78,8 +81,9 @@
       id: 'f' + sum.takeoffTimeMs, name,
       fixes: fixes.map((f) => [f.t, +f.lat.toFixed(6), +f.lon.toFixed(6), Math.round(f.alt * 10) / 10]),
       summary: sum, thermals: a.thermals, glides: a.glides, soaring: a.soaring,
-      site: FBCore.nearestSite(mem, sum.takeoffLat, sum.takeoffLon, 300) || '', landing: FBCore.nearestSite(mem, sum.landingLat, sum.landingLon, 300, 'landing') || '', glider: lastGlider(), note: '',
+      site: FBCore.nearestSite(mem, sum.takeoffLat, sum.takeoffLon, 300) || dbName(sum.takeoffLat, sum.takeoffLon, 'T', 350), landing: FBCore.nearestSite(mem, sum.landingLat, sum.landingLon, 300, 'landing') || dbName(sum.landingLat, sum.landingLon, 'L', 500), glider: lastGlider(), note: '',
     }, extra || {})
+    if (!rec.heading) { try { const x = window.FBSites && FBSites.nearest(sum.takeoffLat, sum.takeoffLon, 'T', 350); if (x && x.h) rec.heading = x.h } catch (e) { /* egal */ } }
     await save(rec); mem.push(rec)
     return 'added'
   }
@@ -281,15 +285,15 @@
   // ---------- Ansichten ----------
   let tab = 'start', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'site'
   let listGroup = 'log', search = '', selMode = false; const sel = new Set(); let openTrip = null
-  const TABS = { start: 'Cockpit', flights: 'Flugbuch', trips: 'Reisen', stats: 'Statistik', places: 'Plätze', more: 'Mehr' }
+  const TABS = { start: 'Cockpit', flights: 'Flugbuch', trips: 'Reisen', sitedb: 'Platzdatenbank', stats: 'Statistik', places: 'Plätze', more: 'Mehr' }
 
   function render() {
-    const sub = tab === 'more' || tab === 'trips'
+    const sub = tab === 'more' || tab === 'trips' || tab === 'sitedb'
     const hl = sub ? 'start' : tab
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === hl))
     $('#title').textContent = TABS[tab]
     $('#sub').textContent = tab === 'start' ? dateLine() : ''
-    const bk = $('#back'); bk.hidden = !sub; bk.onclick = () => { tab = tab === 'trips' ? 'more' : 'start'; render() }
+    const bk = $('#back'); bk.hidden = !sub; bk.onclick = () => { tab = tab === 'trips' || tab === 'sitedb' ? 'more' : 'start'; render() }
     const tb = $('#topbtns'); tb.innerHTML = ''
     if (tab === 'start') { const g = el('<button class="ibtn" aria-label="Mehr">' + ICO.gear + '</button>'); g.onclick = () => { tab = 'more'; render() }; tb.appendChild(g) }
     if (tab === 'flights') {
@@ -299,7 +303,7 @@
     const v = $('#view'); v.innerHTML = ''; v.scrollTop = 0
     document.querySelectorAll('.selbar').forEach((x) => x.remove())
     if (placeMap) placeMap = null
-    ;({ start: viewStart, flights: viewFlights, trips: viewTrips, stats: viewStats, places: viewPlaces, more: viewMore })[tab](v)
+    ;({ start: viewStart, flights: viewFlights, trips: viewTrips, sitedb: viewSiteDb, stats: viewStats, places: viewPlaces, more: viewMore })[tab](v)
     resolveCells()
   }
   const ICO = {
@@ -320,9 +324,55 @@
   const recLive = () => { try { return !!(window.Android && Android.recStatus && JSON.parse(Android.recStatus()).on) } catch (e) { return false } }
   setInterval(() => { const on = recLive(); const d = $('#recdisc'); if (d) d.classList.toggle('live', on); document.querySelectorAll('.sign').forEach((x) => x.classList.toggle('live', on)) }, 2000)
 
+  function viewSiteDb(v) {
+    const M = FBSites.meta(), say = (t) => { const x = $('#sdmsg', v); if (x) x.textContent = t }
+    v.appendChild(el('<p class="dim" style="margin:4px 0 12px">Start- und Landeplätze aus der freien Datenbank von ParaglidingEarth. Sie werden einmal geladen und liegen dann auf dem Handy. Neue Flüge bekommen daraus automatisch Start- und Landeplatz, wenn du keinen eigenen Namen vergeben hast.</p>'))
+    const list = [...FBSites.COUNTRIES]
+    for (const k of Object.keys(M)) if (!list.some((c) => c[0] === k)) list.push([k, k])
+    const rowFor = (c) => {
+      const m = M[c[0]], b = el('<div class="mrow"><i>' + (m ? '✓' : '⇩') + '</i><b>' + esc(c[1]) + '</b><span>' + (m ? m.n + ' Plätze · ' + new Date(m.at).toLocaleDateString('de-DE') : 'nicht geladen') + '</span></div>')
+      b.onclick = async () => {
+        say('Lade ' + c[1] + ' …')
+        try { const n = await FBSites.load(c[0], http); toast(c[1] + ': ' + n + ' Plätze'); render() } catch (e) { say(c[1] + ': ' + e.message + ' – bitte später erneut versuchen.') }
+      }
+      return b
+    }
+    for (const c of list) v.appendChild(rowFor(c))
+    const bAll = el('<button class="btn" style="width:100%;margin:6px 0">Alle fünf Länder laden</button>')
+    bAll.onclick = async () => {
+      let ok = 0, bad = []
+      for (const c of FBSites.COUNTRIES) { say('Lade ' + c[1] + ' …'); try { await FBSites.load(c[0], http); ok++ } catch (e) { bad.push(c[1]) } }
+      toast(ok + ' Länder geladen' + (bad.length ? ', Fehler bei ' + bad.join(', ') : '')); render()
+    }
+    v.appendChild(bAll)
+    const bAdd = el('<button class="btn ghost" style="width:100%;margin:6px 0">Weiteres Land hinzufügen …</button>')
+    bAdd.onclick = async () => {
+      const o = await form('Land hinzufügen', [{ id: 'c', label: 'Länderkürzel (z. B. SI, ES, SK, PL, NO)', value: '' }]); if (!o || !o.c) return
+      const iso = String(o.c).trim().toUpperCase().slice(0, 2); if (iso.length !== 2) return toast('Bitte zwei Buchstaben')
+      say('Lade ' + iso + ' …'); try { const n = await FBSites.load(iso, http); toast(iso + ': ' + n + ' Plätze'); render() } catch (e) { say(iso + ': ' + e.message) }
+    }
+    v.appendChild(bAdd)
+    v.appendChild(el('<div id="sdmsg" class="dim" style="min-height:22px;margin:6px 0"></div>'))
+    const un = mem.filter((r) => !r.site || !r.landing)
+    const bn = el('<button class="btn ghost" style="width:100%;margin:6px 0">' + (un.length ? un.length + ' Flüge ohne Platz benennen' : 'Alle Flüge haben Start und Landeplatz') + '</button>')
+    bn.onclick = async () => {
+      let k = 0
+      for (const r of mem) {
+        let ch = false; const s2 = r.summary
+        if (!r.site) { const x = FBSites.nearest(s2.takeoffLat, s2.takeoffLon, 'T', 350); if (x) { r.site = x.n; if (!r.heading && x.h) r.heading = x.h; ch = true } }
+        if (!r.landing) { const x = FBSites.nearest(s2.landingLat, s2.landingLon, 'L', 500); if (x) { r.landing = x.n; ch = true } }
+        if (ch) { await save(r); k++ }
+      }
+      toast(k + ' Flüge benannt'); render()
+    }
+    v.appendChild(bn)
+    v.appendChild(el('<p class="dim" style="font-size:12px;margin-top:18px">Quelle: ParaglidingEarth (paragliding.earth), Lizenz Creative Commons BY-SA 3.0. Angaben ohne Gewähr – vor Ort gelten Hinweisschilder, Gelände-Infos des Vereins und die örtlichen Regeln.</p>'))
+  }
+
   function viewMore(v) {
     const row = (ic, t, sub, fn) => { const b = el('<button class="mrow"><i>' + ic + '</i><b>' + t + '</b><span>' + sub + '</span></button>'); b.onclick = fn; v.appendChild(b) }
     row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
+    row('⛰', 'Platzdatenbank', (window.FBSites && FBSites.count() ? FBSites.count() + ' Plätze' : 'Start- und Landeplätze laden'), () => { tab = 'sitedb'; render() })
     row('⇩', 'Flüge importieren', 'IGC, GPX, ZIP oder Sicherung', pick)
     row('☁', 'Meine Touren und Sicherung', 'abgleichen, sichern, einlesen', () => openMT())
     v.appendChild(el('<p class="dim" style="margin-top:22px;font-size:13px">Alle Flüge und Orte bleiben auf deinem Handy. Das Internet braucht die App nur für Karten, Gelände und – wenn du es startest – Meine Touren.</p>'))
@@ -533,7 +583,26 @@
     const cv = el('<canvas class="map"></canvas>'); v.appendChild(cv)
     const info = el('<div class="card dim" style="margin-top:10px">Marker antippen für Details.</div>'); v.appendChild(info)
     const maxN = Math.max(...items.map((s) => s.list.length))
+    const dbKind = land ? 'L' : 'T'
     const m = new TileMap(cv, (ctx2, map) => {
+      if (window.FBSites && FBSites.count() && placeMode !== 'area') {
+        const W = cv.clientWidth, H = cv.clientHeight; let n = 0, vis = []
+        for (const x of FBSites.all()) {
+          if (x.t !== dbKind) continue
+          const p = map.project(x.la, x.lo)
+          if (p[0] < -10 || p[1] < -10 || p[0] > W + 10 || p[1] > H + 10) continue
+          vis.push([x, p]); if (++n > 600) break
+        }
+        if (n <= 600) {
+          ctx2.lineWidth = 1.5; ctx2.strokeStyle = '#fff'
+          for (const [x, p] of vis) {
+            ctx2.fillStyle = x.t === 'T' ? '#ff7a45' : '#46d39a'
+            ctx2.beginPath(); if (x.t === 'T') { ctx2.moveTo(p[0], p[1] - 6); ctx2.lineTo(p[0] + 6, p[1] + 5); ctx2.lineTo(p[0] - 6, p[1] + 5); ctx2.closePath() } else ctx2.rect(p[0] - 5, p[1] - 5, 10, 10)
+            ctx2.fill(); ctx2.stroke()
+          }
+          if (vis.length <= 40) { ctx2.fillStyle = '#e6eef8'; ctx2.font = '11px sans-serif'; ctx2.textAlign = 'center'; for (const [x, p] of vis) ctx2.fillText(x.n, p[0], p[1] - 10) }
+        }
+      }
       for (const s of items) {
         const p = map.project(s.lat, s.lon), r = 7 + 12 * Math.sqrt(s.list.length / maxN), on = placeSel === s.name
         ctx2.fillStyle = on ? '#ffb703' : '#3da9fcdd'; ctx2.strokeStyle = '#fff'; ctx2.lineWidth = 2
@@ -545,6 +614,11 @@
     m.onTap = (x, y) => {
       let hit = null, bd = 30
       for (const s of items) { const p = m.project(s.lat, s.lon), d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; hit = s } }
+      if (!hit && window.FBSites && FBSites.count() && placeMode !== 'area') {
+        let dh = null, db2 = 26
+        for (const q of FBSites.all()) { if (q.t !== dbKind) continue; const p = m.project(q.la, q.lo), d = Math.hypot(p[0] - x, p[1] - y); if (d < db2) { db2 = d; dh = q } }
+        if (dh) { placeSel = null; m.draw(); info.className = 'card'; info.innerHTML = '<b>' + esc(dh.n) + '</b><div class="dim">' + (dh.t === 'T' ? 'Startplatz' : 'Landeplatz') + (dh.h ? ' · Richtung ' + esc(dh.h) : '') + ' · Platzdatenbank (' + esc(dh.c) + ')</div>'; return }
+      }
       placeSel = hit ? hit.name : null; m.draw()
       if (hit) {
         const P = FBGroups.sumOf(hit.list), bc = Math.max(...hit.list.map((r) => r.summary.maxClimb))
@@ -579,7 +653,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'more')) { tab = tab === 'trips' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
+  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'sitedb' || tab === 'more')) { tab = tab === 'trips' || tab === 'sitedb' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }
@@ -797,5 +871,5 @@
 
   // ---------- Start ----------
   document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { if (b.dataset.tab === 'rec') { if (window.Android && Android.recStart) openRec(); else toast('Aufzeichnen geht nur in der Android-App'); return } tab = b.dataset.tab; render() }))
-  open().then(loadAll).then(() => { render(); syncMT(true) }).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
+  open().then(loadAll).then(() => (window.FBSites ? FBSites.init() : 0)).then(() => { render(); syncMT(true) }).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
 })()
