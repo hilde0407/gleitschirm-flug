@@ -828,7 +828,35 @@
 
   // ----- Orte / Gebiete -----
   // ----- Startplatzsuche -----
-  let sQ = '', sDir = '', sRad = 0, dbFocus = null
+  let sQ = '', sDir = '', sRad = 0, dbFocus = null, sDay = 0, sWx = null
+  /** Bewertung eines Startplatzes aus Open-Meteo-Stundenwerten für einen Tag (0 heute, 1 morgen), 10–18 Uhr Ortszeit */
+  function rateSite(site, hr, day) {
+    const dirs = site.h ? site.h.split(',').map((t) => DEG[t.trim()]).filter((x) => x != null) : []
+    const d0 = new Date(Date.now() + day * 864e5), key = d0.getFullYear() + '-' + String(d0.getMonth() + 1).padStart(2, '0') + '-' + String(d0.getDate()).padStart(2, '0')
+    const ok = []; let best = null
+    hr.time.forEach((t, i) => {
+      if (t.slice(0, 10) !== key) return
+      const h = +t.slice(11, 13); if (h < 10 || h > 18) return
+      const ws = hr.wind_speed_10m[i], g = hr.wind_gusts_10m[i], wd = hr.wind_direction_10m[i], p = hr.precipitation[i] || 0
+      if (ws == null) return
+      const dirOk = !dirs.length || dirs.some((d) => angD(wd, d) <= 45), good = dirOk && ws >= 4 && ws <= 22 && g <= 32 && p < 0.3
+      if (good) { ok.push({ h, ws, wd, g }) }
+      if (!best || (dirOk && ws <= 25) ) best = best && !(dirOk && ws <= 25) ? best : { h, ws, wd, g }
+    })
+    if (!ok.length) return { tone: 'bad', txt: best ? 'ungünstig (Wind ' + dirTxt(best.wd) + ' ' + Math.round(best.ws) + ' km/h)' : 'keine Daten', n: 0 }
+    const a0 = ok[0], l0 = ok[ok.length - 1], m = ok[Math.floor(ok.length / 2)]
+    return { tone: ok.length >= 3 ? 'ok' : 'warn', txt: 'geeignet ca. ' + a0.h + '–' + (l0.h + 1) + ' Uhr · Wind ' + dirTxt(m.wd) + ' ' + Math.round(m.ws) + ' km/h (Böen ' + Math.round(m.g) + ')', n: ok.length }
+  }
+  async function rateSites(list, day) {
+    const out = new Map(), sl = list.slice(0, 40)
+    if (!sl.length) return out
+    const d2 = sl.every((x) => FBWeather.inD2(x.la, x.lo))
+    const q = 'latitude=' + sl.map((x) => x.la).join(',') + '&longitude=' + sl.map((x) => x.lo).join(',') + '&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation&wind_speed_unit=kmh&timezone=auto&forecast_days=2' + (d2 ? '&models=icon_d2' : '')
+    const go = async (u) => { const r = await http({ url: u, method: 'GET', headers: { Accept: 'application/json' } }); if (r.status !== 200) throw new Error('Wetterdienst: HTTP ' + r.status); const j = JSON.parse(r.body); return Array.isArray(j) ? j : [j] }
+    let res; try { res = await go('https://api.open-meteo.com/v1/forecast?' + q); if (d2 && !res.every((j) => j.hourly && j.hourly.wind_speed_10m && j.hourly.wind_speed_10m.some((x) => x != null))) throw 0 } catch (e) { res = await go('https://api.open-meteo.com/v1/forecast?' + q.replace('&models=icon_d2', '')) }
+    sl.forEach((x, i) => { if (res[i] && res[i].hourly) out.set(x, rateSite(x, res[i].hourly, day)) })
+    return out
+  }
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss')
   function viewSiteSearch(v) {
     if (!FBSites.count()) {
@@ -842,7 +870,14 @@
     const rc = el('<div class="chips"></div>'); const fillR = () => { rc.innerHTML = ''; for (const [k, l] of [[0, 'Überall'], [25, '25 km'], [50, '50 km'], [100, '100 km']]) { const b = el('<button class="chip' + (sRad === k ? ' on' : '') + '">' + l + '</button>'); b.onclick = () => { if (k && !myPos) { toast('Erst auf der Karte den Standort bestimmen (Standort-Knopf)'); return } sRad = k; fillR(); list() }; rc.appendChild(b) } }
     fillR(); v.appendChild(rc)
     if (!myPos && window.Android && Android.locate) { const lb = el('<button class="btn ghost sm" style="margin-top:8px">📍 Standort für Entfernung bestimmen</button>'); lb.onclick = () => { toast('Standort wird bestimmt …'); Android.locate() }; v.appendChild(lb) }
+    const dc = el('<div class="row" style="margin-top:10px;gap:8px;align-items:center"></div>')
+    const dayB = [['Heute', 0], ['Morgen', 1]].map(([l, k]) => { const b = el('<button class="chip' + (sDay === k ? ' on' : '') + '">' + l + '</button>'); b.onclick = () => { sDay = k; dayB.forEach((x, i) => x.classList.toggle('on', i === k)); if (sWx) check() }; return b })
+    const cb = el('<button class="btn sm">☀ Bedingungen prüfen</button>'); dc.append(...dayB, cb); v.appendChild(dc)
+    const stat = el('<div class="dim" style="font-size:12px;margin-top:4px">Prüft die ersten 40 Treffer: passt die Windrichtung zum Hang, Wind 4–22 km/h, Böen ≤ 32 km/h, kein Regen, zwischen 10 und 18 Uhr. Modellvorhersage – ersetzt keinen Wetterbericht vor Ort.</div>'); v.appendChild(stat)
+    async function check() { cb.disabled = true; cb.textContent = 'lädt …'; try { sWx = await rateSites(cur40(), sDay); } catch (e) { sWx = null; toast('Wetter nicht verfügbar: ' + e.message) } cb.disabled = false; cb.textContent = '☀ Bedingungen prüfen'; list() }
+    cb.onclick = check
     const out = el('<div></div>'); v.appendChild(out)
+    let last = []; const cur40 = () => last.slice(0, 40)
     function list() {
       const q = norm(sQ.trim()); let res = FBSites.all().filter((x) => x.t === 'T')
       if (q) res = res.filter((x) => norm(x.n).includes(q))
@@ -850,9 +885,11 @@
       if (myPos) res.forEach((x) => (x._d = FBSites.dist(myPos.la, myPos.lo, x.la, x.lo)))
       if (sRad && myPos) res = res.filter((x) => x._d <= sRad * 1000)
       res.sort((x, y) => (myPos ? x._d - y._d : x.n.localeCompare(y.n)))
+      last = res
+      if (sWx) { const rk = { ok: 0, warn: 1, bad: 2 }; const head = res.slice(0, 40).sort((x, y) => ((sWx.get(x) ? rk[sWx.get(x).tone] : 3) - (sWx.get(y) ? rk[sWx.get(y).tone] : 3)) || (myPos ? x._d - y._d : 0)); res = head.concat(res.slice(40)) }
       out.innerHTML = '<div class="dim" style="margin:8px 0">' + res.length + ' Startplätze' + (res.length > 60 ? ' – die ersten 60' : '') + (myPos ? ' · nach Entfernung' : ' · alphabetisch') + '</div>'
       for (const x of res.slice(0, 60)) {
-        const b = el('<button class="mrow" style="width:100%;text-align:left"><div style="flex:1"><b>' + esc(x.n) + '</b><div class="dim" style="font-size:13px">' + (x.h ? 'Hang ' + esc(x.h) : 'Richtung unbekannt') + (x._d != null && myPos ? ' · ' + (x._d < 10000 ? (x._d / 1000).toFixed(1) : Math.round(x._d / 1000)) + ' km' : '') + '</div></div></button>')
+        const b = el('<button class="mrow" style="width:100%;text-align:left"><div style="flex:1"><b>' + esc(x.n) + '</b><div class="dim" style="font-size:13px">' + (x.h ? 'Hang ' + esc(x.h) : 'Richtung unbekannt') + (x._d != null && myPos ? ' · ' + (x._d < 10000 ? (x._d / 1000).toFixed(1) : Math.round(x._d / 1000)) + ' km' : '') + (sWx && sWx.get(x) ? '<br><span style="color:' + { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[sWx.get(x).tone] + '">● ' + sWx.get(x).txt + '</span>' : '') + '</div></div></button>')
         b.onclick = () => { dbFocus = x; placeMode = 'db'; render() }
         out.appendChild(b)
       }
