@@ -102,7 +102,7 @@
     self.getStyle = () => style
 
     async function build() {
-      gl = canvas.getContext('webgl', { antialias: true, alpha: true })
+      gl = canvas.getContext('webgl', { antialias: true, alpha: true, preserveDrawingBuffer: true })
       if (!gl) throw new Error('WebGL')
       const u32 = !!gl.getExtension('OES_element_index_uint')
       maxTex = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048)

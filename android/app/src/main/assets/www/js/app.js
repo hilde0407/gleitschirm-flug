@@ -908,7 +908,7 @@
     const { fixes, a } = cur, s = a.summary
     const wrap = el('<div style="position:relative"><canvas class="v3" id="v3g"></canvas><canvas class="v3" id="v3o" style="position:absolute;left:0;top:0;background:none"></canvas><div id="v3msg" class="dim" style="position:absolute;left:12px;top:30px;font-size:13px">Gelände wird geladen …</div></div>')
     body.appendChild(wrap)
-    const cg = $('#v3g', wrap), co = $('#v3o', wrap), msg = $('#v3msg', wrap)
+    const cg = $('#v3g', wrap), co = $('#v3o', wrap), msg = $('#v3msg', wrap); let gc = cg
     const row = el('<div class="row" style="margin-top:8px;flex-wrap:wrap"></div>')
     const play = el('<button class="btn sm">▶ Abspielen</button>'), reset = el('<button class="btn ghost sm">Ansicht</button>'), zi = el('<button class="btn ghost sm">＋</button>'), zo = el('<button class="btn ghost sm">－</button>'), hi = el('<button class="btn ghost sm">Höhe ↑</button>'), lo = el('<button class="btn ghost sm">Höhe ↓</button>')
     const sat = el('<button class="btn ghost sm">' + (styleNow() === 'sat' ? 'Karte' : 'Satellit') + '</button>')
@@ -921,7 +921,8 @@
     const tTxt = () => (tl.textContent = '⏩ Tempo ' + tempo + '×')
     tTxt()
     const pv = el('<button class="btn ghost sm">👁 Pilot</button>'), cm = el('<button class="btn ghost sm">🎥 Kamera</button>')
-    row.append(play, pv, cm, reset, zi, zo, hi, lo, sat); body.appendChild(row)
+    const vid = el('<button class="btn ghost sm">🎬 Video</button>')
+    row.append(play, pv, cm, reset, zi, zo, hi, lo, sat, vid); body.appendChild(row)
     const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl); body.appendChild(tw)
     const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Kamera: Tippen = nächste Einstellung · oberer Regler = Zeitpunkt, unterer = Tempo · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
     let v = null, token = cur
@@ -936,7 +937,7 @@
     function simple() { // ohne Netz oder ohne WebGL: einfache 3D-Ansicht
       if (cur !== token || cur.tab !== 'd3') return
       co.style.display = 'none'
-      const ng = document.createElement('canvas'); ng.className = 'v3'; cg.replaceWith(ng)
+      const ng = document.createElement('canvas'); ng.className = 'v3'; cg.replaceWith(ng); gc = ng
       const sv = new View3D(ng, fixes, a.vario, s); wire(sv, false); sv.resize(); msg.textContent = 'Kein Gelände verfügbar – einfache Ansicht'
       setTimeout(() => (msg.hidden = true), 2500)
     }
@@ -951,6 +952,30 @@
     sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
     const setMode3 = (m) => { if (!v || !v.setMode) return; const mm = v.getMode() === m ? 'orbit' : m; v.setMode(mm); pv.textContent = mm === 'pilot' ? '🛰 Außen' : '👁 Pilot'; cm.textContent = mm === 'cine' ? '🛰 Außen' : '🎥 Kamera'; hi.disabled = lo.disabled = mm !== 'orbit' }
     pv.onclick = () => setMode3('pilot'); cm.onclick = () => setMode3('cine')
+    // Video: 3D-Flug im gewählten Tempo aufnehmen und teilen (WebM)
+    let recV = null
+    vid.onclick = () => {
+      if (recV) { recV.stop(); return }
+      if (!v || typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) return toast('Videoaufnahme wird hier nicht unterstützt')
+      const secs = (fixes[s.landingIdx].t - fixes[s.takeoffIdx].t) / 1000 / tempo
+      if (secs > 150) return toast('Video wäre ' + Math.round(secs / 60) + ' Minuten lang – Tempo erhöhen (max. 2,5 Minuten)')
+      const W = gc.width, H = gc.height, oc = document.createElement('canvas'); oc.width = W; oc.height = H
+      const octx = oc.getContext('2d'), mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m))
+      const mr = new MediaRecorder(oc.captureStream(30), { mimeType: mime, videoBitsPerSecond: 2500000 }), chunks = []
+      mr.ondataavailable = (e) => e.data && e.data.size && chunks.push(e.data)
+      const tick = setInterval(() => { octx.drawImage(gc, 0, 0, W, H); if (co.style.display !== 'none') octx.drawImage(co, 0, 0, W, H) }, 33)
+      const prevStop = v.onStop
+      const done = () => { clearInterval(tick); v.onStop = prevStop; if (mr.state !== 'inactive') mr.stop() }
+      mr.onstop = () => {
+        recV = null; vid.textContent = '🎬 Video'
+        const fr = new FileReader(); fr.onload = () => share('Flug-3D-' + new Date(s.takeoffTimeMs).toISOString().slice(0, 10) + '.webm', 'video/webm', String(fr.result).split(',')[1]); fr.readAsDataURL(new Blob(chunks, { type: 'video/webm' }))
+      }
+      v.onStop = () => { play.textContent = '▶ Abspielen'; done() }
+      recV = { stop: () => { v.play(false); play.textContent = '▶ Abspielen'; done() } }
+      vid.textContent = '■ Aufnahme beenden'
+      v.setPos(s.takeoffIdx); v.speed = tempo; mr.start(1000); v.play(true); play.textContent = '❚❚ Pause'
+      toast('Aufnahme läuft …')
+    }
     // Vollbild: Ansicht füllt den ganzen Bildschirm, Bedienung liegt unten darüber
     let fs = false, bar = null
     const ICO_FS = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>', ICO_X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
@@ -1025,8 +1050,29 @@
         if (left) { $('#rsv', b).onclick = () => finish(); $('#rdi', b).onclick = async () => { if (await ask('Aufzeichnung wirklich verwerfen?', 'Verwerfen', true)) { Android.recDiscard(); lastOn = null; paint() } } }
       }
       lastOn = on; lastN = st.file
+      try { liveMap(st) } catch (e) { /* egal */ }
     }
     window.recDenied = () => { lastOn = null; paint() }
+    // Live-Karte: Spur und Position, solange aufgezeichnet wird
+    const lm = el('<div class="card" id="rmapc" hidden style="margin:0 14px 10px"><canvas class="map" style="height:260px"></canvas><div class="row" style="margin-top:8px"><button class="btn ghost sm" id="rmf">Folgen: an</button><button class="btn ghost sm" id="rmz">＋</button><button class="btn ghost sm" id="rmy">－</button></div></div>')
+    d.appendChild(lm)
+    let trail = [], follow = true, tmap = null, trailFor = null, lastPt = null
+    const mk = () => {
+      if (tmap) return
+      tmap = new TileMap($('canvas', lm), (ctx, map) => {
+        if (trail.length > 1) { ctx.strokeStyle = '#ffb703'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath(); trail.forEach((p, i) => { const q = map.project(p[0], p[1]); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]) }); ctx.stroke() }
+        if (lastPt) { const q = map.project(lastPt[0], lastPt[1]); ctx.fillStyle = '#3da9fc'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(q[0], q[1], 8, 0, 7); ctx.fill(); ctx.stroke() }
+      })
+    }
+    $('#rmf', lm).onclick = (e) => { follow = !follow; e.target.textContent = 'Folgen: ' + (follow ? 'an' : 'aus') }
+    $('#rmz', lm).onclick = () => { mk(); tmap.zoom(1) }; $('#rmy', lm).onclick = () => { mk(); tmap.zoom(-1) }
+    const liveMap = (st) => {
+      const show = !!st.on && st.age >= 0; lm.hidden = !show
+      if (!show) { trail = []; trailFor = null; return }
+      mk()
+      if (trailFor !== st.start) { trailFor = st.start; try { trail = recFixes().filter((_, i) => i % 3 === 0).map((f) => [f.lat, f.lon]) } catch (e) { trail = [] }; tmap.setView(st.lat, st.lon, 15) }
+      if (st.age < 5000 && st.lat) { lastPt = [st.lat, st.lon]; const l = trail[trail.length - 1]; if (!l || Math.abs(l[0] - st.lat) + Math.abs(l[1] - st.lon) > 0.00004) trail.push(lastPt); if (follow) tmap.setView(st.lat, st.lon) ; else tmap.draw() }
+    }
     // Töne und Höhenwarnung (bleibt beim Neuzeichnen der Aufzeichnungsansicht stehen)
     const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
     const pushOpts = () => { try { localStorage.setItem('fb_rec', JSON.stringify(RO)) } catch (e) { /* egal */ } try { window.Android && Android.recOpts && Android.recOpts(JSON.stringify(RO)) } catch (e) { /* egal */ } }
