@@ -566,14 +566,18 @@
     const row = el('<div class="row" style="margin-top:8px;flex-wrap:wrap"></div>')
     const play = el('<button class="btn sm">▶ Abspielen</button>'), reset = el('<button class="btn ghost sm">Ansicht</button>'), zi = el('<button class="btn ghost sm">＋</button>'), zo = el('<button class="btn ghost sm">－</button>'), hi = el('<button class="btn ghost sm">Höhe ↑</button>'), lo = el('<button class="btn ghost sm">Höhe ↓</button>')
     const sat = el('<button class="btn ghost sm">' + (styleNow() === 'sat' ? 'Karte' : 'Satellit') + '</button>')
-    const SPD = [10, 30, 60, 120, 300], spd = el('<button class="btn ghost sm"></button>')
-    let spi = 2; try { const k = SPD.indexOf(+localStorage.getItem('fb_speed')); if (k >= 0) spi = k } catch (e) {}
-    const spdTxt = () => (spd.textContent = '⏩ ' + SPD[spi] + '×')
-    spdTxt()
+    // Tempo: stufenlos, logarithmisch 1× bis 600×
+    let tempo = 60; try { const k = +localStorage.getItem('fb_speed'); if (k >= 1 && k <= 600) tempo = k } catch (e) {}
+    const tw = el('<div class="tempo"><span class="tl"></span><input type="range" min="0" max="100" step="1"></div>')
+    const tr = tw.querySelector('input'), tl = tw.querySelector('.tl')
+    const t2p = (t) => Math.round(Math.log(t) / Math.log(600) * 100), p2t = (p) => { const t = Math.pow(600, p / 100); return t < 10 ? Math.round(t * 10) / 10 : Math.round(t) }
+    tr.value = t2p(tempo)
+    const tTxt = () => (tl.textContent = '⏩ Tempo ' + tempo + '×')
+    tTxt()
     const pv = el('<button class="btn ghost sm">👁 Pilot</button>'), cm = el('<button class="btn ghost sm">🎥 Kamera</button>')
-    row.append(play, spd, pv, cm, reset, zi, zo, hi, lo, sat); body.appendChild(row)
-    const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl)
-    const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Kamera: Tippen = nächste Einstellung · Regler = Zeitpunkt · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
+    row.append(play, pv, cm, reset, zi, zo, hi, lo, sat); body.appendChild(row)
+    const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl); body.appendChild(tw)
+    const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Kamera: Tippen = nächste Einstellung · oberer Regler = Zeitpunkt, unterer = Tempo · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
     let v = null, token = cur
     const wire = (view, terrain) => {
       cur.v3 = view
@@ -596,8 +600,8 @@
       wire(tv, true)
     } catch (e) { simple() }
     sat.onclick = async () => { if (!v || !v.setStyle) return toast('Nur mit Gelände möglich'); const n = v.getStyle() === 'sat' ? 'map' : 'sat'; await v.setStyle(n); if (v.getStyle() === n) { setStyleNow(n); sat.textContent = n === 'sat' ? 'Karte' : 'Satellit' } }
-    spd.onclick = () => { spi = (spi + 1) % SPD.length; try { localStorage.setItem('fb_speed', SPD[spi]) } catch (e) {} spdTxt(); if (v) v.speed = SPD[spi] }
-    play.onclick = () => { v.speed = SPD[spi]; const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
+    tr.oninput = () => { tempo = p2t(+tr.value); try { localStorage.setItem('fb_speed', tempo) } catch (e) {} tTxt(); if (v) v.speed = tempo }
+    play.onclick = () => { v.speed = tempo; const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
     sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
     const setMode3 = (m) => { if (!v || !v.setMode) return; const mm = v.getMode() === m ? 'orbit' : m; v.setMode(mm); pv.textContent = mm === 'pilot' ? '🛰 Außen' : '👁 Pilot'; cm.textContent = mm === 'cine' ? '🛰 Außen' : '🎥 Kamera'; hi.disabled = lo.disabled = mm !== 'orbit' }
     pv.onclick = () => setMode3('pilot'); cm.onclick = () => setMode3('cine')
@@ -609,10 +613,10 @@
       if (on === fs) return
       fs = on; cur.fs3d = on
       if (on) {
-        wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); wrap.appendChild(bar); bar.append(row, sl)
+        wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); wrap.appendChild(bar); bar.append(row, sl, tw)
         fsb.innerHTML = ICO_X; fsb.title = 'Vollbild beenden'
       } else {
-        wrap.classList.remove('v3fs'); body.insertBefore(row, help); body.insertBefore(sl, help)
+        wrap.classList.remove('v3fs'); body.insertBefore(row, help); body.insertBefore(sl, help); body.insertBefore(tw, help)
         if (bar) bar.remove(); bar = null; fsb.innerHTML = ICO_FS; fsb.title = 'Vollbild'
       }
       requestAnimationFrame(() => { if (v) v.resize() }); setTimeout(() => { if (v) v.resize() }, 250)
