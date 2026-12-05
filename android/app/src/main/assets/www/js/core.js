@@ -96,7 +96,8 @@
       const el = /<ele>\s*([-+0-9.eE]+)\s*<\/ele>/.exec(body)
       fixes.push({ t, lat: +la[1], lon: +lo[1], alt: el ? +el[1] : 0 })
     }
-    return { fixes, source: 'GPX' }
+    const tn = /<trk\b[^>]*>\s*(?:<[^>]+>[^<]*<\/[^>]+>\s*)*?<name>\s*([^<]*?)\s*<\/name>/.exec(text)
+    return { fixes, source: 'GPX', trackName: tn ? tn[1].replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'") : '' }
   }
 
   function writeGpx(fixes, name) {
@@ -111,6 +112,13 @@
   }
 
   /** Datei nach Inhalt erkennen und lesen. */
+  /** „Buchenberg (NW)“ → { site: 'Buchenberg', heading: 'NW' }; nur wenn die Klammer eine Himmelsrichtung ist. */
+  function parseSiteName(name) {
+    const m = /^\s*(.+?)\s*\(\s*(N|NNO|NO|ONO|O|OSO|SO|SSO|S|SSW|SW|WSW|W|WNW|NW|NNW|NE|E|SE)\s*\)\s*$/i.exec(name || '')
+    if (!m) return null
+    return { site: m[1], heading: m[2].toUpperCase().replace(/E/g, 'O') }
+  }
+
   function parseAny(text) {
     const head = text.slice(0, 2000)
     if (/<gpx\b|<trkpt\b/.test(head) || /<trkpt\b/.test(text)) return parseGpx(text)
@@ -304,5 +312,5 @@
     return best
   }
 
-  return { distanceM, bearing, angleDiff, parseIgc, writeIgc, parseGpx, writeGpx, parseAny, mergeFixes, analyze, Stats, nearestSite, C }
+  return { distanceM, bearing, angleDiff, parseIgc, writeIgc, parseGpx, writeGpx, parseAny, parseSiteName, mergeFixes, analyze, Stats, nearestSite, C }
 })

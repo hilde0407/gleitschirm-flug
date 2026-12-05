@@ -96,7 +96,9 @@
     for (const [name, list] of groups) {
       try {
         const parsed = list.sort((a, b) => (a.name < b.name ? -1 : 1)).map((f) => FBCore.parseAny(textOf(f.bytes)))
-        const r = await addFlight(name.replace(/\.[^.]+$/, ''), FBCore.mergeFixes(parsed), {})
+        const tn = FBCore.parseSiteName((parsed.find((x) => x.trackName) || {}).trackName), ex = {}
+        if (tn) { ex.site = tn.site; ex.heading = tn.heading }
+        const r = await addFlight(name.replace(/\.[^.]+$/, ''), FBCore.mergeFixes(parsed), ex)
         if (r === 'added') added++; else if (r === 'dup') dup++; else bad++
       } catch (e) { bad++ }
     }
@@ -545,13 +547,15 @@
     let spi = 2; try { const k = SPD.indexOf(+localStorage.getItem('fb_speed')); if (k >= 0) spi = k } catch (e) {}
     const spdTxt = () => (spd.textContent = '⏩ ' + SPD[spi] + '×')
     spdTxt()
-    row.append(play, spd, reset, zi, zo, hi, lo, sat); body.appendChild(row)
+    const pv = el('<button class="btn ghost sm">👁 Pilot</button>')
+    row.append(play, spd, pv, reset, zi, zo, hi, lo, sat); body.appendChild(row)
     const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl)
-    const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen und neigen · zwei Finger = zoomen · Regler = Zeitpunkt · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
+    const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Regler = Zeitpunkt · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
     let v = null, token = cur
     const wire = (view, terrain) => {
       cur.v3 = view
-      hi.style.display = lo.style.display = terrain ? '' : 'none'
+      hi.style.display = lo.style.display = pv.style.display = terrain ? '' : 'none'
+      pv.textContent = '👁 Pilot'
       view.onStop = () => (play.textContent = '▶ Abspielen')
       view.onPos = (p) => { sl.value = p }
       v = view
@@ -572,6 +576,7 @@
     spd.onclick = () => { spi = (spi + 1) % SPD.length; try { localStorage.setItem('fb_speed', SPD[spi]) } catch (e) {} spdTxt(); if (v) v.speed = SPD[spi] }
     play.onclick = () => { v.speed = SPD[spi]; const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
     sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
+    pv.onclick = () => { if (!v || !v.setMode) return; const p = v.getMode() !== 'pilot'; v.setMode(p ? 'pilot' : 'orbit'); pv.textContent = p ? '🛰 Außen' : '👁 Pilot'; hi.disabled = lo.disabled = p }
     reset.onclick = () => v.resetView(); zi.onclick = () => v.zoomBy(1.25); zo.onclick = () => v.zoomBy(0.8)
     hi.onclick = () => v.exaggerate && v.exaggerate(1.3); lo.onclick = () => v.exaggerate && v.exaggerate(1 / 1.3)
     requestAnimationFrame(() => v && v.resize())
@@ -581,7 +586,7 @@
     const { r, fixes, a } = cur, s = a.summary
     body.appendChild(el('<div class="card"><div class="big">' + fmtDate(s.takeoffTimeMs) + '</div><div class="dim">' + fmtTime(s.takeoffTimeMs) + ' – ' + fmtTime(s.landingTimeMs) + ' · ' + fmtDur(s.durationS) + '</div></div>'))
     body.appendChild(el('<div class="grid">' + kv(km(s.trackLengthM), 'Strecke') + kv(km(s.straightDistM), 'Luftlinie Start–Landung') + kv(Math.round(s.takeoffAlt) + ' → ' + Math.round(s.landingAlt) + ' m', 'Start → Landung') + kv(Math.round(s.maxAlt) + ' m', 'höchster Punkt') +
-      kv('+' + num(s.maxClimb, 1) + ' m/s', 'bestes Steigen') + kv(num(s.maxSink, 1) + ' m/s', 'stärkstes Sinken') + kv(Math.round(s.totalClimb) + ' m', 'Höhengewinn gesamt') + kv(num(s.circlingShare * 100, 0) + ' %', 'Kreisanteil') + kv(num(s.avgSpeedKmh, 0) + ' km/h', 'Ø Geschwindigkeit') + kv(km(s.maxDistFromTakeoffM), 'weiteste Entfernung vom Start') + '</div>'))
+      kv('+' + num(s.maxClimb, 1) + ' m/s', 'bestes Steigen') + kv(num(s.maxSink, 1) + ' m/s', 'stärkstes Sinken') + kv(Math.round(s.totalClimb) + ' m', 'Höhengewinn gesamt') + kv(num(s.circlingShare * 100, 0) + ' %', 'Kreisanteil') + kv(num(s.avgSpeedKmh, 0) + ' km/h', 'Ø Geschwindigkeit') + kv(km(s.maxDistFromTakeoffM), 'weiteste Entfernung vom Start') + (r.heading ? kv(r.heading, 'Startrichtung') : '') + '</div>'))
     if (!s.detectedTakeoff) body.appendChild(el('<div class="card dim">Hinweis: Start/Landung konnten nicht sicher erkannt werden; es wird der ganze Track ausgewertet.</div>'))
     let h = '<div class="card"><b>Thermiken (' + a.thermals.length + ')</b><table><tr><th>#</th><th>Uhr</th><th>Gewinn</th><th>Ø m/s</th><th>Dreh.</th><th>Richt.</th></tr>'
     a.thermals.forEach((t, i) => { h += '<tr><td>' + (i + 1) + '</td><td>' + fmtTime(fixes[t.startIdx].t) + '</td><td>+' + Math.round(t.gain) + ' m</td><td>' + num(t.avgClimb, 1) + '</td><td>' + num(t.turns, 1) + '</td><td>' + ({ LEFT: 'links', RIGHT: 'rechts', MIXED: 'gemischt' }[t.direction]) + '</td></tr>' })

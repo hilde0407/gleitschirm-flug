@@ -85,5 +85,11 @@ ok(G.isDeleted([G.stone({ mtId: '5', summary: { takeoffTimeMs: 1000 } })], '5', 
   ok(rt.summary.detectedTakeoff, 'dünner Track: Start erkannt')
   ok(rt.summary.durationS < 600 && rt.summary.durationS > 300, 'dünner Track: Dauer ohne Standzeit: ' + Math.round(rt.summary.durationS))
 }
+{
+  const x = C.parseSiteName('Buchenberg (NW)')
+  ok(x && x.site === 'Buchenberg' && x.heading === 'NW', 'Startplatz und Richtung aus Tracknamen')
+  ok(C.parseSiteName('Morgenrunde (Test)') === null && C.parseSiteName('') === null, 'Name ohne Himmelsrichtung wird nicht übernommen')
+  ok(C.parseGpx('<gpx><trk><name>Wallberg (S)</name><trkseg></trkseg></trk></gpx>').trackName === 'Wallberg (S)', 'GPX-Trackname gelesen')
+}
 console.log(fail ? fail + ' FEHLER' : 'alle Tests bestanden')
 process.exit(fail ? 1 : 0)
