@@ -858,7 +858,7 @@
 
   // ----- Orte / Gebiete -----
   // ----- Startplatzsuche -----
-  let sQ = '', sDir = '', sRad = 0, dbFocus = null, sDay = 0, sWx = null
+  let sQ = '', sDir = '', sRad = 0, sCenter = null, dbFocus = null, sDay = 0, sWx = null
   /** Bewertung eines Startplatzes aus Open-Meteo-Stundenwerten für einen Tag (0 heute, 1 morgen), 10–18 Uhr Ortszeit */
   function rateSite(site, hr, day) {
     const dirs = site.h ? site.h.split(',').map((t) => DEG[t.trim()]).filter((x) => x != null) : []
@@ -894,12 +894,33 @@
       const b = el('<button class="btn" style="width:100%">Platzdatenbank laden</button>'); b.onclick = () => { tab = 'sitedb'; render() }; v.appendChild(b); return
     }
     const inp = el('<input type="search" placeholder="Startplatz suchen (Name)" value="' + esc(sQ) + '">'); v.appendChild(inp)
+    // Gebiet / Ort suchen (z. B. Zillertal) -> Mittelpunkt für Umkreis
+    const ab = el('<div></div>'); v.appendChild(ab)
+    const drawArea = () => {
+      ab.innerHTML = ''
+      if (sCenter) { const c = el('<div class="row" style="margin:8px 0;gap:8px;align-items:center"><span class="chip on">📍 ' + esc(sCenter.name) + '</span><button class="btn ghost sm">✕ Gebiet entfernen</button></div>'); c.querySelector('button').onclick = () => { sCenter = null; sRad = myPos ? sRad : 0; render() }; ab.appendChild(c); return }
+      const row = el('<div class="row" style="margin:8px 0;gap:8px"><input type="search" id="sar" placeholder="Gebiet oder Ort (z. B. Zillertal)" style="flex:1"><button class="btn sm" id="sag">Suchen</button></div>'); ab.appendChild(row)
+      const res = el('<div></div>'); ab.appendChild(res)
+      const go = async () => {
+        const q = $('#sar', row).value.trim(); if (!q) return
+        res.innerHTML = '<span class="dim">sucht …</span>'
+        try {
+          const r = await http({ url: 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=de&q=' + encodeURIComponent(q), method: 'GET', headers: { Accept: 'application/json', 'User-Agent': 'Flugbuch/1.0 (Android)' } })
+          if (r.status !== 200) throw new Error('HTTP ' + r.status)
+          const j = JSON.parse(r.body); res.innerHTML = ''
+          if (!j.length) { res.innerHTML = '<span class="dim">Nichts gefunden – anderen Namen versuchen.</span>'; return }
+          for (const x of j) { const b = el('<button class="mrow" style="width:100%;text-align:left"><div style="flex:1"><b>' + esc(String(x.name || x.display_name).split(',')[0]) + '</b><div class="dim" style="font-size:12px">' + esc(x.display_name) + '</div></div></button>'); b.onclick = () => { sCenter = { la: +x.lat, lo: +x.lon, name: String(x.name || x.display_name).split(',')[0] }; if (!sRad) sRad = 25; render() }; res.appendChild(b) }
+        } catch (e) { res.innerHTML = '<span class="dim">Ortssuche nicht verfügbar (' + esc(e.message) + ')</span>' }
+      }
+      $('#sag', row).onclick = go; $('#sar', row).onkeydown = (e) => { if (e.key === 'Enter') go() }
+    }
+    drawArea()
     const dirs = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW']
     const cr = el('<div class="chips"></div>'); const fillChips = () => { cr.innerHTML = ''; for (const [k, l] of [['', 'Jede Richtung'], ...dirs.map((d) => [d, 'Wind ' + d + ' (Hang nach ' + d + ')'])]) { const b = el('<button class="chip' + (sDir === k ? ' on' : '') + '">' + (k ? 'Hang ' + k : l) + '</button>'); b.onclick = () => { sDir = k; fillChips(); list() }; cr.appendChild(b) } }
     fillChips(); v.appendChild(el('<div class="dim" style="font-size:12px;margin:6px 0 0">Wind-Hang: die Richtung, in die der Startplatz schaut (aus der Datenbank, nicht überall vorhanden).</div>')); v.appendChild(cr)
-    const rc = el('<div class="chips"></div>'); const fillR = () => { rc.innerHTML = ''; for (const [k, l] of [[0, 'Überall'], [25, '25 km'], [50, '50 km'], [100, '100 km']]) { const b = el('<button class="chip' + (sRad === k ? ' on' : '') + '">' + l + '</button>'); b.onclick = () => { if (k && !myPos) { toast('Erst auf der Karte den Standort bestimmen (Standort-Knopf)'); return } sRad = k; fillR(); list() }; rc.appendChild(b) } }
+    const rc = el('<div class="chips"></div>'); const fillR = () => { rc.innerHTML = ''; for (const [k, l] of [[0, 'Überall'], [25, '25 km'], [50, '50 km'], [100, '100 km']]) { const b = el('<button class="chip' + (sRad === k ? ' on' : '') + '">' + l + '</button>'); b.onclick = () => { if (k && !myPos && !sCenter) { toast('Erst ein Gebiet suchen oder den Standort bestimmen'); return } sRad = k; fillR(); list() }; rc.appendChild(b) } }
     fillR(); v.appendChild(rc)
-    if (!myPos && window.Android && Android.locate) { const lb = el('<button class="btn ghost sm" style="margin-top:8px">📍 Standort für Entfernung bestimmen</button>'); lb.onclick = () => { toast('Standort wird bestimmt …'); Android.locate() }; v.appendChild(lb) }
+    if (!myPos && !sCenter && window.Android && Android.locate) { const lb = el('<button class="btn ghost sm" style="margin-top:8px">📍 Standort für Entfernung bestimmen</button>'); lb.onclick = () => { toast('Standort wird bestimmt …'); Android.locate() }; v.appendChild(lb) }
     const dc = el('<div class="row" style="margin-top:10px;gap:8px;align-items:center"></div>')
     const dayB = [['Heute', 0], ['Morgen', 1]].map(([l, k]) => { const b = el('<button class="chip' + (sDay === k ? ' on' : '') + '">' + l + '</button>'); b.onclick = () => { sDay = k; dayB.forEach((x, i) => x.classList.toggle('on', i === k)); if (sWx) check() }; return b })
     const cb = el('<button class="btn sm">☀ Bedingungen prüfen</button>'); dc.append(...dayB, cb); v.appendChild(dc)
@@ -907,19 +928,21 @@
     async function check() { cb.disabled = true; cb.textContent = 'lädt …'; try { sWx = await rateSites(cur40(), sDay); } catch (e) { sWx = null; toast('Wetter nicht verfügbar: ' + e.message) } cb.disabled = false; cb.textContent = '☀ Bedingungen prüfen'; list() }
     cb.onclick = check
     const out = el('<div></div>'); v.appendChild(out)
+    const ref0 = () => sCenter || myPos
     let last = []; const cur40 = () => last.slice(0, 40)
     function list() {
       const q = norm(sQ.trim()); let res = FBSites.all().filter((x) => x.t === 'T')
       if (q) res = res.filter((x) => norm(x.n).includes(q))
       if (sDir) res = res.filter((x) => x.h && x.h.split(',').map((t) => t.trim()).includes(sDir))
-      if (myPos) res.forEach((x) => (x._d = FBSites.dist(myPos.la, myPos.lo, x.la, x.lo)))
-      if (sRad && myPos) res = res.filter((x) => x._d <= sRad * 1000)
-      res.sort((x, y) => (myPos ? x._d - y._d : x.n.localeCompare(y.n)))
+      const ref = sCenter || myPos
+      if (ref) res.forEach((x) => (x._d = FBSites.dist(ref.la, ref.lo, x.la, x.lo)))
+      if (sRad && ref) res = res.filter((x) => x._d <= sRad * 1000)
+      res.sort((x, y) => (ref ? x._d - y._d : x.n.localeCompare(y.n)))
       last = res
-      if (sWx) { const rk = { ok: 0, warn: 1, bad: 2 }; const head = res.slice(0, 40).sort((x, y) => ((sWx.get(x) ? rk[sWx.get(x).tone] : 3) - (sWx.get(y) ? rk[sWx.get(y).tone] : 3)) || (myPos ? x._d - y._d : 0)); res = head.concat(res.slice(40)) }
-      out.innerHTML = '<div class="dim" style="margin:8px 0">' + res.length + ' Startplätze' + (res.length > 60 ? ' – die ersten 60' : '') + (myPos ? ' · nach Entfernung' : ' · alphabetisch') + '</div>'
+      if (sWx) { const rk = { ok: 0, warn: 1, bad: 2 }; const head = res.slice(0, 40).sort((x, y) => ((sWx.get(x) ? rk[sWx.get(x).tone] : 3) - (sWx.get(y) ? rk[sWx.get(y).tone] : 3)) || (ref0() ? x._d - y._d : 0)); res = head.concat(res.slice(40)) }
+      out.innerHTML = '<div class="dim" style="margin:8px 0">' + res.length + ' Startplätze' + (res.length > 60 ? ' – die ersten 60' : '') + (ref ? ' · nach Entfernung' + (sCenter ? ' von ' + esc(sCenter.name) : '') : ' · alphabetisch') + '</div>'
       for (const x of res.slice(0, 60)) {
-        const b = el('<button class="mrow" style="width:100%;text-align:left"><div style="flex:1"><b>' + esc(x.n) + '</b><div class="dim" style="font-size:13px">' + (x.h ? 'Hang ' + esc(x.h) : 'Richtung unbekannt') + (x._d != null && myPos ? ' · ' + (x._d < 10000 ? (x._d / 1000).toFixed(1) : Math.round(x._d / 1000)) + ' km' : '') + (sWx && sWx.get(x) ? '<br><span style="color:' + { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[sWx.get(x).tone] + '">● ' + sWx.get(x).txt + '</span>' : '') + '</div></div></button>')
+        const b = el('<button class="mrow" style="width:100%;text-align:left"><div style="flex:1"><b>' + esc(x.n) + '</b><div class="dim" style="font-size:13px">' + (x.h ? 'Hang ' + esc(x.h) : 'Richtung unbekannt') + (x._d != null && (sCenter || myPos) ? ' · ' + (x._d < 10000 ? (x._d / 1000).toFixed(1) : Math.round(x._d / 1000)) + ' km' : '') + (sWx && sWx.get(x) ? '<br><span style="color:' + { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[sWx.get(x).tone] + '">● ' + sWx.get(x).txt + '</span>' : '') + '</div></div></button>')
         b.onclick = () => { dbFocus = x; placeMode = 'db'; render() }
         out.appendChild(b)
       }
