@@ -279,24 +279,63 @@
   }
 
   // ---------- Ansichten ----------
-  let tab = 'flights', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'site'
+  let tab = 'start', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'site'
   let listGroup = 'none', search = '', selMode = false; const sel = new Set(); let openTrip = null
-  const TABS = { flights: 'Flüge', trips: 'Reisen', stats: 'Statistik', places: 'Orte' }
+  const TABS = { start: 'Flugbuch', flights: 'Flüge', trips: 'Reisen', stats: 'Statistik', places: 'Orte', more: 'Mehr' }
 
   function render() {
-    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab))
+    const hl = (tab === 'trips' || tab === 'stats') ? 'more' : tab
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === hl))
     $('#title').textContent = TABS[tab]
+    const bk = $('#back'); bk.hidden = !(tab === 'trips' || tab === 'stats'); bk.onclick = () => { tab = 'more'; render() }
     const tb = $('#topbtns'); tb.innerHTML = ''
     if (tab === 'flights' && mem.length) { const s = el('<button class="btn ghost sm">' + (selMode ? 'Fertig' : 'Auswählen') + '</button>'); s.onclick = () => { selMode = !selMode; sel.clear(); render() }; tb.appendChild(s) }
-    const imp = el('<button class="btn sm">+ Import</button>'); imp.onclick = pick
-    const cl = el('<button class="btn ghost sm">☁</button>'); cl.onclick = () => openMT(); tb.append(cl, imp)
-    document.querySelectorAll('.recfab').forEach((x) => x.remove())
-    if (tab === 'flights' && window.Android && Android.recStart) { const rb = el('<button class="recfab"><i></i>Aufzeichnen</button>'); rb.onclick = openRec; document.body.appendChild(rb) }
-    const v = $('#view'); v.innerHTML = ''
+    if (tab === 'flights') { const imp = el('<button class="btn sm">＋ Import</button>'); imp.onclick = pick; tb.appendChild(imp) }
+    const v = $('#view'); v.innerHTML = ''; v.scrollTop = 0
     document.querySelectorAll('.selbar').forEach((x) => x.remove())
     if (placeMap) placeMap = null
-    ;({ flights: viewFlights, trips: viewTrips, stats: viewStats, places: viewPlaces })[tab](v)
+    ;({ start: viewStart, flights: viewFlights, trips: viewTrips, stats: viewStats, places: viewPlaces, more: viewMore })[tab](v)
     resolveCells()
+  }
+  const recLive = () => { try { return !!(window.Android && Android.recStatus && JSON.parse(Android.recStatus()).on) } catch (e) { return false } }
+  setInterval(() => { const on = recLive(); const d = $('#recdisc'); if (d) d.classList.toggle('live', on); document.querySelectorAll('.sign').forEach((x) => x.classList.toggle('live', on)) }, 2000)
+
+  function viewMore(v) {
+    const row = (t, sub, fn) => { const b = el('<button class="mrow">' + t + '<span>' + (sub || '›') + '</span></button>'); b.onclick = fn; v.appendChild(b) }
+    row('Statistik', 'Jahre, Monate, Schirme, Bestwerte', () => { tab = 'stats'; render() })
+    row('Reisen', 'Flüge nach Reise', () => { tab = 'trips'; render() })
+    row('Flüge importieren', 'IGC, GPX, ZIP, Sicherung', pick)
+    row('Meine Touren und Sicherung', 'abgleichen, sichern, einlesen', () => openMT())
+    v.appendChild(el('<p class="dim" style="margin-top:22px">Flugbuch · alles bleibt auf deinem Handy. Flüge und Orte werden nur lokal gespeichert.</p>'))
+  }
+
+  function viewStart(v) {
+    const live = recLive(), now = new Date()
+    if (mem.length) {
+      const r = mem[0], s = r.summary
+      const h = el('<div class="hero"><div class="dim">' + fmtDate(s.takeoffTimeMs) + ' · ' + fmtTime(s.takeoffTimeMs) + '</div><h2>' + esc(r.site || 'Letzter Flug') + '</h2><div class="nums"><span><span class="num">' + fmtDur(s.durationS) + '</span></span><span><span class="num">' + num(s.trackLengthM / 1000, 1) + '</span><small>km</small></span><span><span class="num">' + Math.round(s.maxAlt) + '</span><small>m max</small></span><span><span class="num">' + s.thermalCount + '</span><small>Thermiken</small></span></div></div>')
+      h.onclick = () => openDetail(r.id); v.appendChild(h)
+    }
+    if (window.Android && Android.recStart) { const sg = el('<button class="sign' + (live ? ' live' : '') + '"><i></i>' + (live ? 'Aufzeichnung läuft' : 'Aufzeichnung starten') + '</button>'); sg.onclick = openRec; v.appendChild(sg) }
+    else v.appendChild(el('<div class="dim" style="margin:8px 0 14px">Aufzeichnen geht in der Android-App.</div>'))
+    const rowb = el('<div class="row" style="gap:10px"></div>')
+    const b1 = el('<button class="btn ghost" style="flex:1">Importieren</button>'); b1.onclick = pick
+    const b2 = el('<button class="btn ghost" style="flex:1">Meine Touren</button>'); b2.onclick = () => openMT()
+    rowb.append(b1, b2); v.appendChild(rowb)
+    if (!mem.length) { v.appendChild(el('<div class="empty"><div class="big">Noch keine Flüge</div><p>Zeichne deinen ersten Flug auf oder importiere IGC- und GPX-Dateien.</p></div>')); return }
+    const yr = now.getFullYear(), ly = mem.filter((r) => new Date(r.summary.takeoffTimeMs).getFullYear() === yr)
+    const P = FBCore.Stats.between(ly, 0, 9e15)
+    v.appendChild(el('<div class="sec"><b>Dieses Jahr</b><a id="ymore">Statistik ›</a></div>'))
+    v.appendChild(el('<div class="nums" style="color:var(--ink)"><span><span class="num">' + P.flights + '</span><small> Flüge</small></span><span><span class="num">' + num(P.hours, 1) + '</span><small> h</small></span><span><span class="num">' + num(P.trackKm, 0) + '</span><small> km</small></span><span><span class="num">' + Math.round(P.maxAlt) + '</span><small> m max</small></span></div>'))
+    const mh = Array(12).fill(0); for (const r of ly) mh[new Date(r.summary.takeoffTimeMs).getMonth()] += r.summary.durationS
+    const mx = Math.max(1, ...mh)
+    v.appendChild(el('<div class="months">' + mh.map((x, i) => '<span class="' + (i === now.getMonth() ? 'now' : '') + '" style="height:' + Math.max(3, Math.round(x / mx * 100)) + '%"></span>').join('') + '</div>'))
+    $('#ymore', v).onclick = () => { tab = 'stats'; render() }
+    v.appendChild(el('<div class="sec"><b>Letzte Flüge</b><a id="fall">Alle ›</a></div>'))
+    $('#fall', v).onclick = () => { tab = 'flights'; render() }
+    for (const r of mem.slice(0, 4)) v.appendChild(flightCard(r, false))
+    const od = mem.filter((r) => { const d = new Date(r.summary.takeoffTimeMs); return d.getFullYear() < yr && d.getMonth() === now.getMonth() && Math.abs(d.getDate() - now.getDate()) <= 3 })
+    if (od.length) { v.appendChild(el('<div class="sec"><b>An diesem Tag</b></div>')); for (const r of od.slice(0, 3)) v.appendChild(flightCard(r, false)) }
   }
   function pick() {
     const i = document.createElement('input'); i.type = 'file'; i.multiple = true
@@ -504,7 +543,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (recOpen) { closeRec(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
+  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'stats')) { tab = 'more'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }
@@ -644,7 +683,7 @@
     }
     return out
   }
-  function closeRec() { recOpen = false; document.querySelectorAll('.recfab').forEach((x) => (x.style.display = ''));  clearInterval(recTimer); const d = $('#recview'); if (d) d.remove() }
+  function closeRec() { recOpen = false; render(); document.querySelectorAll('.recfab').forEach((x) => (x.style.display = ''));  clearInterval(recTimer); const d = $('#recview'); if (d) d.remove() }
   function openRec() {
     if (recOpen) return
     document.querySelectorAll('.recfab').forEach((x) => (x.style.display = 'none'))
@@ -721,6 +760,6 @@
   }
 
   // ---------- Start ----------
-  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; render() }))
+  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { if (b.dataset.tab === 'rec') { if (window.Android && Android.recStart) openRec(); else toast('Aufzeichnen geht nur in der Android-App'); return } tab = b.dataset.tab; render() }))
   open().then(loadAll).then(() => { render(); syncMT(true) }).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
 })()
