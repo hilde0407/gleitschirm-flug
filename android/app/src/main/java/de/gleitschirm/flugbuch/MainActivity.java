@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private boolean pageReady = false;
     private final List<String[]> queue = new ArrayList<>(); // {Name, Base64} von außen geöffneter Dateien
     private byte[] saveBytes;
+    private static final int REQ_PERM = 3;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -177,6 +178,15 @@ public class MainActivity extends Activity {
         return n == null ? "datei" : n;
     }
 
+    private static byte[] readFile(java.io.File f) throws Exception {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384]; int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
     private byte[] readAll(Uri u) throws Exception {
         try (InputStream in = getContentResolver().openInputStream(u)) {
             if (in == null) throw new Exception("leer");
@@ -209,6 +219,23 @@ public class MainActivity extends Activity {
                 }
             }
             saveBytes = null;
+        }
+    }
+
+    private void startRec() {
+        Intent i = new Intent(this, RecorderService.class);
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req != REQ_PERM) return;
+        boolean ok = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (ok) startRec();
+        else {
+            Toast.makeText(this, "Ohne Standortfreigabe keine Aufzeichnung", Toast.LENGTH_LONG).show();
+            web.evaluateJavascript("window.recDenied&&window.recDenied()", null);
         }
     }
 
@@ -273,6 +300,60 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() { @Override public void run() { web.evaluateJavascript(js, null); } });
                 }
             }).start();
+        }
+
+        /** Aufzeichnung starten (fragt bei Bedarf nach der Standortfreigabe). */
+        @JavascriptInterface
+        public void recStart() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        String[] p = android.os.Build.VERSION.SDK_INT >= 33
+                                ? new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.POST_NOTIFICATIONS}
+                                : new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION};
+                        requestPermissions(p, REQ_PERM);
+                    } else {
+                        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 4);
+                        startRec();
+                    }
+                }
+            });
+        }
+
+        /** Aufzeichnung beenden (Datei bleibt, bis recDiscard). */
+        @JavascriptInterface
+        public void recStop() {
+            runOnUiThread(new Runnable() { @Override public void run() { stopService(new Intent(MainActivity.this, RecorderService.class)); } });
+        }
+
+        @JavascriptInterface
+        public String recStatus() {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("on", RecorderService.running);
+                o.put("n", RecorderService.count);
+                o.put("start", RecorderService.startMs);
+                o.put("lat", RecorderService.lat); o.put("lon", RecorderService.lon);
+                o.put("alt", RecorderService.alt); o.put("speed", RecorderService.speed);
+                o.put("vario", RecorderService.vario); o.put("acc", RecorderService.acc);
+                o.put("age", RecorderService.lastFixMs == 0 ? -1 : System.currentTimeMillis() - RecorderService.lastFixMs);
+                o.put("file", RecorderService.file(MainActivity.this).length());
+                return o.toString();
+            } catch (Exception e) { return "{}"; }
+        }
+
+        /** Inhalt der Aufzeichnung (CSV) oder leer. */
+        @JavascriptInterface
+        public String recRead() {
+            try { return new String(readFile(RecorderService.file(MainActivity.this)), "UTF-8"); } catch (Exception e) { return ""; }
+        }
+
+        @JavascriptInterface
+        public void recDiscard() {
+            RecorderService.file(MainActivity.this).delete();
+            RecorderService.count = 0; RecorderService.vario = 0;
         }
 
         /** Datei speichern: der Benutzer wählt Ort und Namen (Systemdialog). */

@@ -55,3 +55,11 @@ canvas.chart{height:calc(100vh - 300px);height:calc(100dvh - 300px);min-height:2
 .tempo{display:flex;align-items:center;gap:10px;margin-top:4px}
 .tempo .tl{font-size:13px;min-width:112px;white-space:nowrap}
 .tempo input[type=range]{flex:1;width:auto}
+.recv{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;z-index:6}
+.recb{padding:14px;overflow:auto}
+.rbig{text-align:center;margin:8px 0}.rbig .rv{font-size:40px;font-weight:700}.rbig .rv small{font-size:16px;font-weight:500;margin-left:3px}
+.rgrid{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.rgrid .rbig .rv{font-size:30px}
+.rstart,.rstop{width:100%;padding:16px;font-size:17px;border-radius:12px}
+.rstart{background:#e5484d !important;color:#fff !important}
+.rstop{background:#444 !important;color:#fff !important}

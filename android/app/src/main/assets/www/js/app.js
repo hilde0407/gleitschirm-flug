@@ -290,6 +290,7 @@
     if (tab === 'flights' && mem.length) { const s = el('<button class="btn ghost sm">' + (selMode ? 'Fertig' : 'Auswählen') + '</button>'); s.onclick = () => { selMode = !selMode; sel.clear(); render() }; tb.appendChild(s) }
     const imp = el('<button class="btn sm">+ Import</button>'); imp.onclick = pick
     const cl = el('<button class="btn ghost sm">☁</button>'); cl.onclick = () => openMT(); tb.append(cl, imp)
+    if (window.Android && Android.recStart) { const rb = el('<button class="btn sm" style="background:#e5484d;color:#fff">● Aufzeichnen</button>'); rb.onclick = openRec; tb.insertBefore(rb, tb.firstChild) }
     const v = $('#view'); v.innerHTML = ''
     document.querySelectorAll('.selbar').forEach((x) => x.remove())
     if (placeMap) placeMap = null
@@ -502,7 +503,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
+  window.onBack = () => { if (recOpen) { closeRec(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }
@@ -626,6 +627,61 @@
     reset.onclick = () => v.resetView(); zi.onclick = () => v.zoomBy(1.25); zo.onclick = () => v.zoomBy(0.8)
     hi.onclick = () => v.exaggerate && v.exaggerate(1.3); lo.onclick = () => v.exaggerate && v.exaggerate(1 / 1.3)
     requestAnimationFrame(() => v && v.resize())
+  }
+
+  // ---------- Aufzeichnung (nur in der Android-App) ----------
+  let recOpen = false, recTimer = null
+  const recSt = () => { try { return JSON.parse(Android.recStatus()) } catch (e) { return {} } }
+  function recFixes() {
+    const out = []
+    for (const ln of String(Android.recRead() || '').split('\n')) {
+      const p = ln.split(','); if (p.length < 4) continue
+      const t = +p[0], lat = +p[1], lon = +p[2], alt = +p[3]
+      if (!(t > 0) || !isFinite(lat) || !isFinite(lon) || !isFinite(alt)) continue
+      if (out.length && t <= out[out.length - 1].t) continue
+      out.push({ t, lat, lon, alt })
+    }
+    return out
+  }
+  function closeRec() { recOpen = false; clearInterval(recTimer); const d = $('#recview'); if (d) d.remove() }
+  function openRec() {
+    if (recOpen) return
+    recOpen = true
+    const d = el('<div id="recview" class="recv"><header id="top"><h1>Aufzeichnung</h1><button class="btn ghost sm" id="rclose">Schließen</button></header><div class="recb"></div></div>')
+    document.body.appendChild(d); $('#rclose', d).onclick = closeRec
+    const b = $('.recb', d)
+    let lastOn = null, lastN = -1
+    const fmtT = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') }
+    const big = (v, u, l) => '<div class="rbig"><div class="rv">' + v + '<small>' + u + '</small></div><div class="dim">' + l + '</div></div>'
+    async function finish() {
+      Android.recStop()
+      await new Promise((r) => setTimeout(r, 400))
+      const fx = recFixes()
+      if (fx.length < 20) { toast('Zu wenige Punkte aufgezeichnet'); Android.recDiscard(); lastOn = null; paint(); return }
+      const dt = new Date(fx[0].t), nm = 'Aufzeichnung ' + dt.toLocaleDateString('de-DE') + ' ' + dt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+      let r = 'bad'; try { r = await addFlight(nm, fx, {}) } catch (e) {}
+      if (r === 'added') { Android.recDiscard(); mem.sort((x, y) => y.summary.takeoffTimeMs - x.summary.takeoffTimeMs); const id = 'f' + FBCore.analyze(fx).summary.takeoffTimeMs; closeRec(); render(); toast('Flug gespeichert'); openDetail(id) }
+      else if (r === 'dup') { Android.recDiscard(); closeRec(); render(); toast('Flug war schon gespeichert') }
+      else { toast('Kein Flug erkannt – Aufzeichnung bleibt erhalten'); lastOn = null; paint() }
+    }
+    function paint() {
+      const st = recSt(), on = !!st.on
+      if (on) {
+        const gps = st.age < 0 ? 'Suche GPS …' : st.age > 5000 ? 'GPS-Signal verloren' : 'GPS ±' + Math.round(st.acc) + ' m'
+        const html = big(fmtT(Date.now() - st.start), '', 'Aufzeichnungszeit') + '<div class="rgrid">' + big(Math.round(st.alt), ' m', 'Höhe (GPS)') + big((st.vario >= 0 ? '+' : '') + st.vario.toFixed(1), ' m/s', 'Steigen') + big(Math.round(st.speed * 3.6), ' km/h', 'Geschwindigkeit') + big(st.n, '', 'Punkte') + '</div><div class="dim" style="text-align:center;margin:6px 0">' + gps + '</div>'
+        if (lastOn !== true) { b.innerHTML = '<div id="rlive"></div><button class="btn rstop" id="rst">■ Aufzeichnung beenden und speichern</button><div class="dim" style="margin-top:12px;font-size:13px">Die Aufzeichnung läuft auch bei gesperrtem Bildschirm weiter. Du kannst dieses Fenster schließen und die App verlassen.</div>'; $('#rst', b).onclick = () => { if (confirm('Aufzeichnung beenden und Flug speichern?')) finish() } }
+        $('#rlive', b).innerHTML = html
+      } else if (lastOn !== false || lastN !== st.file) {
+        const left = st.file > 100
+        b.innerHTML = (left ? '<div class="card"><b>Gespeicherte Aufzeichnung gefunden</b><div class="dim">Die letzte Aufzeichnung wurde noch nicht als Flug gespeichert.</div><div class="row" style="margin-top:8px"><button class="btn" id="rsv">Als Flug speichern</button><button class="btn ghost" id="rdi">Verwerfen</button></div></div>' : '') +
+          '<div class="card"><b>Neue Aufzeichnung</b><div class="dim" style="margin:4px 0 10px">Starte kurz vor dem Start am Startplatz. Die App zeichnet GPS-Position und Höhe jede Sekunde auf; Start, Landung, Thermik und Hangflug werden danach automatisch erkannt. Beim ersten Mal fragt Android nach der Standortfreigabe.</div><button class="btn rstart" id="rgo">● Aufzeichnung starten</button></div>'
+        $('#rgo', b).onclick = () => { if (left && !confirm('Die gespeicherte Aufzeichnung bleibt erhalten und wird mit der neuen verbunden. Trotzdem starten?')) return; Android.recStart(); setTimeout(paint, 700) }
+        if (left) { $('#rsv', b).onclick = () => finish(); $('#rdi', b).onclick = () => { if (confirm('Aufzeichnung wirklich verwerfen?')) { Android.recDiscard(); lastOn = null; paint() } } }
+      }
+      lastOn = on; lastN = st.file
+    }
+    window.recDenied = () => { lastOn = null; paint() }
+    paint(); recTimer = setInterval(paint, 1000)
   }
 
   function tabInfo(body) {
