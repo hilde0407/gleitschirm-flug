@@ -149,10 +149,12 @@
     const cumDist = new Float64Array(n), cumTurn = new Float64Array(n)
     for (let i = 1; i < n; i++) { cumDist[i] = cumDist[i - 1] + stepDist[i - 1]; cumTurn[i] = cumTurn[i - 1] + stepTurn[i - 1] }
     const vario = new Float64Array(n), speed = new Float64Array(n), turnRate = new Float64Array(n)
+    // Bei dünn aufgezeichneten Tracks (Lücken von vielen Sekunden) hat das Zeitfenster keinen Nachbarn: dann den nächsten Punkt nehmen.
+    const win = (i, w) => { let lo = lowIdx(i, w), hi = highIdx(i, w); if (hi === lo) { lo = Math.max(0, i - 1); hi = Math.min(n - 1, i + 1) } return [lo, hi] }
     for (let i = 0; i < n; i++) {
-      let lo = lowIdx(i, 3000), hi = highIdx(i, 3000)
+      let [lo, hi] = win(i, 3000)
       vario[i] = hi > lo ? (alt[hi] - alt[lo]) / ((t[hi] - t[lo]) / 1000) : 0
-      lo = lowIdx(i, 2000); hi = highIdx(i, 2000)
+      ;[lo, hi] = win(i, 2000)
       speed[i] = hi > lo ? (cumDist[hi] - cumDist[lo]) / ((t[hi] - t[lo]) / 1000) : 0
       lo = lowIdx(i, 4000); hi = highIdx(i, 4000)
       turnRate[i] = hi - lo >= 2 ? (cumTurn[hi - 1] - cumTurn[lo]) / ((t[hi - 1] - t[lo]) / 1000) : 0

@@ -75,5 +75,15 @@ const man = G.trips(L, { trips: [{ id: 'm1', name: 'Urlaub Bassano', from: new D
 ok(man.length === 1 && man[0].name === 'Urlaub Bassano' && man[0].items.length === 4, 'eigener Zeitraum ersetzt erkannte Reise')
 ok(G.tripTitle(tr[0], 'Venetien') === 'Venetien Frühjahr 2026', 'Reisename: ' + G.tripTitle(tr[0], 'Venetien'))
 ok(G.isDeleted([G.stone({ mtId: '5', summary: { takeoffTimeMs: 1000 } })], '5', null) && G.isDeleted([{ mt: '', t: 1000 }], null, 1500) && !G.isDeleted([{ mt: '', t: 1000 }], null, 99999), 'gelöscht merken')
+
+// Dünn aufgezeichneter Track (Lücken von 4 bis 60 s, danach lange Standzeit am Landeplatz), wie bei manchen Karten-Apps
+{
+  const th = []; let k = 0, step = 4
+  while (k < fixes.length) { th.push(fixes[k]); step = 4 + ((k * 7) % 57); k += step }
+  const last = fixes[fixes.length - 1]; th.push({ ...last, t: last.t + 1200000 }, { ...last, t: last.t + 1230000 })
+  const rt = C.analyze(th)
+  ok(rt.summary.detectedTakeoff, 'dünner Track: Start erkannt')
+  ok(rt.summary.durationS < 600 && rt.summary.durationS > 300, 'dünner Track: Dauer ohne Standzeit: ' + Math.round(rt.summary.durationS))
+}
 console.log(fail ? fail + ' FEHLER' : 'alle Tests bestanden')
 process.exit(fail ? 1 : 0)
