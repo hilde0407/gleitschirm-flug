@@ -333,7 +333,7 @@
       const m = M[c[0]], b = el('<div class="mrow"><i>' + (m ? '✓' : '⇩') + '</i><b>' + esc(c[1]) + '</b><span>' + (m ? m.n + ' Plätze · ' + new Date(m.at).toLocaleDateString('de-DE') : 'nicht geladen') + '</span></div>')
       b.onclick = async () => {
         say('Lade ' + c[1] + ' …')
-        try { const n = await FBSites.load(c[0], http); toast(c[1] + ': ' + n + ' Plätze'); render() } catch (e) { say(c[1] + ': ' + e.message) }
+        try { const n = await FBSites.load(c[0], http, say); toast(c[1] + ': ' + n + ' Plätze'); render() } catch (e) { say(c[1] + ': ' + e.message) }
       }
       return b
     }
@@ -341,7 +341,7 @@
     const bAll = el('<button class="btn" style="width:100%;margin:6px 0">Alle fünf Länder laden</button>')
     bAll.onclick = async () => {
       let ok = 0, bad = [], why = ''
-      for (const c of FBSites.COUNTRIES) { say('Lade ' + c[1] + ' …'); try { await FBSites.load(c[0], http); ok++ } catch (e) { bad.push(c[1]); if (!why) why = e.message } }
+      for (const c of FBSites.COUNTRIES) { say('Lade ' + c[1] + ' …'); try { await FBSites.load(c[0], http, say); ok++ } catch (e) { bad.push(c[1]); if (!why) why = e.message } }
       if (!bad.length) { toast(ok + ' Länder geladen'); render() } else { say(ok + ' Länder geladen. Fehler bei ' + bad.join(', ') + ': ' + why); if (ok) toast(ok + ' Länder geladen') }
     }
     v.appendChild(bAll)
@@ -349,7 +349,7 @@
     bAdd.onclick = async () => {
       const o = await form('Land hinzufügen', [{ id: 'c', label: 'Länderkürzel (z. B. SI, ES, SK, PL, NO)', value: '' }]); if (!o || !o.c) return
       const iso = String(o.c).trim().toUpperCase().slice(0, 2); if (iso.length !== 2) return toast('Bitte zwei Buchstaben')
-      say('Lade ' + iso + ' …'); try { const n = await FBSites.load(iso, http); toast(iso + ': ' + n + ' Plätze'); render() } catch (e) { say(iso + ': ' + e.message) }
+      say('Lade ' + iso + ' …'); try { const n = await FBSites.load(iso, http, say); toast(iso + ': ' + n + ' Plätze'); render() } catch (e) { say(iso + ': ' + e.message) }
     }
     v.appendChild(bAdd)
     v.appendChild(el('<div id="sdmsg" class="dim" style="min-height:22px;margin:6px 0;font-size:12px;word-break:break-word"></div>'))

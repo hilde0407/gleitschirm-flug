@@ -94,24 +94,64 @@
   }
   async function remove(iso) { await tx('readwrite', (s) => s.delete(iso)); await init() }
 
-  /** Land laden. http(q) -> {status, body}. Gibt die Zahl der Plätze zurück; bei Fehlern steht jeder Versuch in der Meldung. */
-  async function load(iso, http) {
-    const errs = [], seen = new Set()
-    for (const url of urls(iso)) {
-      const host = url.replace(/^https?:\/\//, '').split('/')[0] + (url.includes('geojson') ? ' (geojson)' : '')
-      try {
-        const r = await http({ url, method: 'GET', headers: { Accept: '*/*', 'User-Agent': 'Mozilla/5.0 (Android) Flugbuch/1.0' } })
-        const body = String(r.body || '')
-        if (r.status >= 200 && r.status < 300) {
-          let sites = /<(takeoff|landing)[\s>]/.test(body) ? parse(body, iso.toUpperCase()) : []
-          if (!sites.length && /^\s*[{\[]/.test(body)) sites = parseGeo(body, iso.toUpperCase())
-          if (sites.length) { await put(iso.toUpperCase(), sites); return sites.length }
-          errs.push(host + ': leer/unbekanntes Format (' + body.slice(0, 40).replace(/\s+/g, ' ') + ')')
-        } else errs.push(host + ': HTTP ' + r.status)
-      } catch (e) { errs.push(host + ': ' + String((e && e.message) || e).slice(0, 40)) }
+  // Grobe Umrisse (Süd, Nord, West, Ost) für das Laden in Kacheln, falls die Länderabfrage nicht antwortet
+  const BOX = { DE: [47.2, 55.1, 5.8, 15.1], AT: [46.3, 49.1, 9.5, 17.2], CH: [45.8, 47.9, 5.9, 10.6], IT: [36.6, 47.1, 6.6, 18.6], FR: [41.3, 51.2, -5.2, 9.7] }
+  const HOSTS = ['https://www.paragliding.earth', 'https://www.paraglidingearth.com']
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+  /** eine Adresse abfragen (bei 503/429 bis zu 3 Mal mit Pause) -> Plätze oder wirft Fehlertext */
+  async function ask(url, iso, http) {
+    let why = ''
+    for (let k = 0; k < 3; k++) {
+      let r
+      try { r = await http({ url, method: 'GET', headers: { Accept: '*/*', 'User-Agent': 'Mozilla/5.0 (Android) Flugbuch/1.0' } }) } catch (e) { why = String((e && e.message) || e).slice(0, 40); await sleep(800); continue }
+      const body = String(r.body || '')
+      if (r.status >= 200 && r.status < 300) {
+        let sites = /<(takeoff|landing)[\s>]/.test(body) ? parse(body, iso) : []
+        if (!sites.length && /^\s*[{\[]/.test(body)) sites = parseGeo(body, iso)
+        if (sites.length || /<results>\s*0\s*<\/results>/.test(body) || /"features"\s*:\s*\[\s*\]/.test(body)) return sites
+        why = 'unbekanntes Format (' + body.slice(0, 40).replace(/\s+/g, ' ') + ')'
+        break
+      }
+      why = 'HTTP ' + r.status
+      if (r.status === 503 || r.status === 429 || r.status === 502) { await sleep(1500 * (k + 1)); continue }
+      break
     }
-    const u = [...new Set(errs)].slice(0, 4).join(' | ')
-    throw new Error(u || 'keine Antwort')
+    throw new Error(why || 'keine Antwort')
+  }
+
+  /** Land laden: erst als Ganzes, sonst in Kacheln. http(q) -> {status, body}. progress(text). Gibt die Zahl der Plätze zurück. */
+  async function load(iso, http, progress) {
+    iso = iso.toUpperCase()
+    const say = (t) => { try { progress && progress(t) } catch (e) { /* egal */ } }
+    const errs = []
+    for (const h of HOSTS) {
+      try {
+        const sites = await ask(h + '/api/getCountrySites.php?iso=' + iso.toLowerCase() + '&style=detailled', iso, http)
+        if (sites.length) { await put(iso, sites); return sites.length }
+      } catch (e) { errs.push(h.replace(/^https:\/\/(www\.)?/, '') + ': ' + e.message) }
+    }
+    const bx = BOX[iso]
+    if (!bx) throw new Error(errs.join(' | ') || 'keine Antwort')
+    // Kacheln von 2° Breite und 3° Länge
+    const tiles = []
+    for (let la = bx[0]; la < bx[1]; la += 2) for (let lo = bx[2]; lo < bx[3]; lo += 3) tiles.push([la, Math.min(la + 2, bx[1]), lo, Math.min(lo + 3, bx[3])])
+    const all2 = new Map(); let fail = 0, lastWhy = ''
+    for (let i = 0; i < tiles.length; i++) {
+      const [s0, n0, w0, e0] = tiles[i]
+      say(iso + ': Kachel ' + (i + 1) + ' von ' + tiles.length + ' (' + all2.size + ' Plätze)')
+      const q = 'north=' + n0 + '&south=' + s0 + '&east=' + e0 + '&west=' + w0 + '&style=detailled&limit=3000'
+      let got = null
+      for (const u of [HOSTS[0] + '/api/getBoundingBoxSites.php?' + q, HOSTS[0] + '/api/geojson/getBoundingBoxSites.php?' + q, HOSTS[1] + '/api/getBoundingBoxSites.php?' + q]) {
+        try { got = await ask(u, iso, http); break } catch (e) { lastWhy = e.message }
+      }
+      if (got) for (const x of got) all2.set(x.t + x.n + x.la.toFixed(4) + x.lo.toFixed(4), x); else fail++
+      await sleep(350)
+    }
+    if (!all2.size) throw new Error((errs.concat(['Kacheln: ' + lastWhy]).join(' | ')) || 'keine Antwort')
+    await put(iso, [...all2.values()])
+    if (fail) throw new Error(all2.size + ' Plätze geladen, aber ' + fail + ' von ' + tiles.length + ' Kacheln fehlten (' + lastWhy + ') – später „Aktualisieren“')
+    return all2.size
   }
 
   /** nächster Platz der Art kind ('T' Start, 'L' Landung) innerhalb maxM Meter */
