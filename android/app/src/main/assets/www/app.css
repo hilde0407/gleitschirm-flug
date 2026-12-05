@@ -165,3 +165,7 @@ canvas.map,canvas.chart{border-radius:var(--r)}
 .locbtn{position:absolute;right:10px;top:10px;width:46px;height:46px;border-radius:50%;border:1px solid var(--line);background:#0b1a2ecc;backdrop-filter:blur(8px);color:var(--sky);display:flex;align-items:center;justify-content:center;padding:0;z-index:2}
 .locbtn svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
 .cond-h{display:flex;justify-content:space-between;border-left:4px solid;padding-left:10px;font-weight:700}
+
+table.fc{margin-top:8px;font-size:.86rem}table.fc th{font-size:.72rem;text-align:left}table.fc td{text-align:left;padding:5px 3px;white-space:nowrap}
+table.fc tr+tr td{border-top:1px solid var(--line)}
+.dt{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:var(--up)}.dt.warn{background:#ffb703}.dt.bad{background:var(--down)}

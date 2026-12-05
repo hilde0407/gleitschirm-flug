@@ -603,6 +603,29 @@
     return { c, tone, hints }
   }
 
+  /** Tagesverlauf für Start, Flug und Landung (nächste Stunden). */
+  async function forecastPanel(site, box) {
+    box.innerHTML = '<div class="dim">Prognose wird geladen …</div>'
+    try {
+      const get = async (la, lo) => { const r = await http({ url: FBWeather.url(la, lo), method: 'GET', headers: { Accept: 'application/json' } }); if (r.status !== 200) throw new Error('Wetterdienst: HTTP ' + r.status); return JSON.parse(r.body) }
+      let landing = null, ldata = null
+      if (site.t === 'T') {
+        let bd = 8000
+        for (const x of FBSites.all()) { if (x.t !== 'L' || Math.abs(x.la - site.la) > 0.1) continue; const d = FBSites.dist(site.la, site.lo, x.la, x.lo); if (d < bd) { bd = d; landing = x } }
+      }
+      const data = await get(site.la, site.lo)
+      if (landing) { try { ldata = await get(landing.la, landing.lo) } catch (e) { ldata = null } }
+      const A = FBWeather.assess(site, data, ldata), dot = (t) => '<i class="dt ' + t + '"></i>'
+      let h = '<div class="cond-h" style="border-color:var(--acc)"><span>Tagesverlauf</span><span class="dim">' + (A.best ? 'Beste Zeit ' + A.best.from + '–' + A.best.to + ' Uhr' + (A.best.ok ? '' : ' (mit Vorsicht)') : 'kein gutes Fenster') + '</span></div>'
+      h += '<table class="fc"><tr><th>Uhr</th><th>Start</th><th>Flug (' + A.level + ' hPa)</th><th>Landung</th></tr>'
+      for (const r of A.rows) {
+        h += '<tr><td><b>' + r.hour + '</b></td><td>' + dot(r.start) + Math.round(r.w) + '/' + Math.round(r.g) + ' ' + FBWeather.dirTxt(r.dir) + '</td><td>' + dot(r.flight) + Math.round(r.ws) + ' km/h' + (r.blh != null ? ' · ' + Math.round(r.blh / 100) * 100 + ' m' : '') + '</td><td>' + dot(r.land) + Math.round(r.lw) + '/' + Math.round(r.lg) + '</td></tr>'
+      }
+      h += '</table><div class="dim" style="font-size:11px;margin-top:6px">Start: Bodenwind/Böen km/h und Richtung · Flug: Wind in etwa 400 m über dem Start, Grenzschichthöhe als Thermik-Anhalt · Landung: ' + (landing ? 'Wind am Landeplatz „' + esc(landing.n) + '“' : 'Wind am Platz') + '. Prognosen sind unsicher; Höhenwind, Thermik und Lage vor Ort immer selbst prüfen.</div>'
+      box.innerHTML = h
+    } catch (e) { box.innerHTML = '<div class="dim">Prognose nicht verfügbar: ' + esc(e.message) + '</div>' }
+  }
+
   function viewDbMap(v) {
     if (!FBSites.count()) {
       v.appendChild(el('<div class="empty"><div class="big">Keine Platzdatenbank geladen</div><p>Lade die Start- und Landeplätze einmalig herunter, dann erscheinen sie hier auf der Karte.</p></div>'))
@@ -652,7 +675,8 @@
       try {
         const o = await conditions(hit); if (sel !== hit) return
         const c = o.c, cl = { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[o.tone]
-        $('#cond', info).innerHTML = '<div class="cond-h" style="border-color:' + cl + '"><span style="color:' + cl + '">● ' + ({ ok: 'Bedingungen gut', warn: 'Vorsicht', bad: 'Ungünstig' }[o.tone]) + '</span><span class="dim">jetzt</span></div><div class="tiles" style="grid-template-columns:repeat(3,1fr);margin-top:8px"><div class="tile"><b>' + Math.round(c.wind_speed_10m) + '<small> km/h</small></b><span>Wind aus ' + dirTxt(c.wind_direction_10m) + '</span></div><div class="tile"><b>' + Math.round(c.wind_gusts_10m) + '<small> km/h</small></b><span>Böen</span></div><div class="tile"><b>' + Math.round(c.temperature_2m) + '<small> °C</small></b><span>' + Math.round(c.cloud_cover) + ' % Wolken</span></div></div><div style="margin-top:8px">' + o.hints.map(esc).join(' · ') + '</div><div class="dim" style="font-size:11px;margin-top:8px">Bodenwind laut Wettermodell (Open-Meteo) am Platz. Keine Flugfreigabe: Höhenwind, Thermik und die Lage vor Ort selbst beurteilen.</div>'
+        $('#cond', info).innerHTML = '<div class="cond-h" style="border-color:' + cl + '"><span style="color:' + cl + '">● ' + ({ ok: 'Bedingungen gut', warn: 'Vorsicht', bad: 'Ungünstig' }[o.tone]) + '</span><span class="dim">jetzt</span></div><div class="tiles" style="grid-template-columns:repeat(3,1fr);margin-top:8px"><div class="tile"><b>' + Math.round(c.wind_speed_10m) + '<small> km/h</small></b><span>Wind aus ' + dirTxt(c.wind_direction_10m) + '</span></div><div class="tile"><b>' + Math.round(c.wind_gusts_10m) + '<small> km/h</small></b><span>Böen</span></div><div class="tile"><b>' + Math.round(c.temperature_2m) + '<small> °C</small></b><span>' + Math.round(c.cloud_cover) + ' % Wolken</span></div></div><div style="margin-top:8px">' + o.hints.map(esc).join(' · ') + '</div><div class="dim" style="font-size:11px;margin-top:8px">Bodenwind laut Wettermodell (Open-Meteo) am Platz. Keine Flugfreigabe: Höhenwind, Thermik und die Lage vor Ort selbst beurteilen.</div><button class="btn ghost" id="fcb" style="width:100%;margin-top:10px">Tagesverlauf: Start · Flug · Landung</button><div id="fcbox" style="margin-top:10px"></div>'
+        $('#fcb', info).onclick = () => { $('#fcb', info).hidden = true; forecastPanel(hit, $('#fcbox', info)) }
       } catch (e) { const cd = $('#cond', info); if (cd) cd.textContent = 'Bedingungen nicht verfügbar: ' + e.message }
     }
     loc.onclick = () => { if (window.Android && Android.locate) { toast('Standort wird bestimmt …'); Android.locate() } else if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => window.nativeLoc(p.coords.latitude, p.coords.longitude, p.coords.accuracy), () => window.nativeLoc(null), { enableHighAccuracy: true, timeout: 15000 }); else toast('Standort nicht verfügbar') }
