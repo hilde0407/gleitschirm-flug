@@ -463,6 +463,30 @@ public class MainActivity extends Activity {
             RecorderService.count = 0; RecorderService.vario = 0;
         }
 
+        /** Datei über das Teilen-Menü weitergeben (WhatsApp, Mail, Cloud …). */
+        @JavascriptInterface
+        public void shareFile(final String name, final String mime, final String base64) {
+            try {
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                java.io.File dir = new java.io.File(getCacheDir(), "share"); dir.mkdirs();
+                final java.io.File f = new java.io.File(dir, name.replaceAll("[^A-Za-z0-9._-]", "_"));
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { o.write(bytes); }
+                final String type = mime == null || mime.isEmpty() ? "application/octet-stream" : mime;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            android.net.Uri u = androidx.core.content.FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                            Intent i = new Intent(Intent.ACTION_SEND);
+                            i.setType(type); i.putExtra(Intent.EXTRA_STREAM, u); i.putExtra(Intent.EXTRA_SUBJECT, f.getName());
+                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(Intent.createChooser(i, "Teilen"));
+                        } catch (Exception e) { Toast.makeText(MainActivity.this, "Teilen nicht möglich", Toast.LENGTH_LONG).show(); }
+                    }
+                });
+            } catch (Exception e) { runOnUiThread(new Runnable() { @Override public void run() { Toast.makeText(MainActivity.this, "Teilen nicht möglich", Toast.LENGTH_LONG).show(); } }); }
+        }
+
         /** Datei speichern: der Benutzer wählt Ort und Namen (Systemdialog). */
         @JavascriptInterface
         public void saveFile(final String name, final String mime, final String base64) {

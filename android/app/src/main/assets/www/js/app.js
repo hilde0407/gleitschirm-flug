@@ -122,6 +122,7 @@
   const lastGlider = () => (mem.find((r) => r.glider) || {}).glider || ''
   window.nativeFile = (name, b64) => { importFiles([{ name, bytes: b64ToBytes(b64) }]) }
 
+  const hasPos = (r) => isFinite(r.summary.takeoffLat) && isFinite(r.summary.takeoffLon) && isFinite(r.summary.landingLat)
   const toFixes = (r) => r.fixes.map((a) => ({ t: a[0], lat: a[1], lon: a[2], alt: a[3], gpsAlt: a[3] }))
 
 
@@ -380,10 +381,67 @@
     v.appendChild(el('<p class="dim" style="font-size:12px;margin-top:18px">Quelle: ParaglidingEarth (paragliding.earth), Lizenz Creative Commons BY-SA 3.0. Angaben ohne Gewähr – vor Ort gelten Hinweisschilder, Gelände-Infos des Vereins und die örtlichen Regeln.</p>'))
   }
 
+  const b64 = (txt) => btoa(unescape(encodeURIComponent(txt)))
+  const share = (name, mime, b64s) => { if (window.Android && Android.shareFile) Android.shareFile(name, mime, b64s); else toast('Teilen geht nur in der Android-App') }
+  const hmm = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+
+  /** Flugbuch als PDF: alle Flüge chronologisch, je Jahr Summe und Übertrag, Unterschriftszeile */
+  async function exportPdf(sharing) {
+    if (!mem.length) return toast('Noch keine Flüge')
+    const sets = SET(), pl = sets.pilot || {}
+    const o = await form('Flugbuch als PDF', [{ id: 'n', label: 'Name des Piloten', value: pl.n || '' }, { id: 'l', label: 'Lizenz-Nr. (optional)', value: pl.l || '' }], 'Erzeugen')
+    if (!o) return
+    setSet((s) => { s.pilot = { n: o.n, l: o.l } })
+    const asc = [...mem].sort((x, y) => x.summary.takeoffTimeMs - y.summary.takeoffTimeMs), rows = []
+    let nr = 0, carry = 0, yr = null, ysum = 0
+    const flush = () => { if (yr == null) return; rows.push({ cells: ['', 'Summe ' + yr, '', '', '', '', '', hm(ysum) + ' h', ''], bold: true, fill: true }); rows.push({ cells: ['', 'Übertrag gesamt', '', '', '', '', '', hm(carry) + ' h', ''], bold: true, fill: true }) }
+    for (const r of asc) {
+      const s = r.summary, y = new Date(s.takeoffTimeMs).getFullYear()
+      if (y !== yr) { flush(); yr = y; ysum = 0 }
+      nr++; ysum += s.durationS; carry += s.durationS
+      rows.push({ cells: [String(nr), fmtDate(s.takeoffTimeMs), hmm(s.takeoffTimeMs), hmm(s.landingTimeMs), r.site || '', r.landing || '', r.glider || '', hm(s.durationS) + ' h', r.note || ''] })
+    }
+    flush()
+    const pdf = FBPDF.table({ title: 'Flugbuch', sub: (o.n ? o.n + (o.l ? ' · Lizenz ' + o.l : '') + ' · ' : '') + nr + ' Flüge · ' + hm(carry) + ' h · Stand ' + fmtDate(Date.now()), foot: 'Erstellt mit Flugbuch', sign: 'Unterschrift', rows,
+      cols: [{ h: 'Nr.', w: 36, align: 'r' }, { h: 'Datum', w: 62 }, { h: 'Start', w: 38 }, { h: 'Landung', w: 44 }, { h: 'Startplatz', w: 150 }, { h: 'Landeplatz', w: 130 }, { h: 'Schirm', w: 110 }, { h: 'Dauer', w: 50, align: 'r' }, { h: 'Bemerkung', w: 162 }] })
+    const name = 'Flugbuch-' + new Date().toISOString().slice(0, 10) + '.pdf', data = btoa(pdf)
+    if (sharing) share(name, 'application/pdf', data)
+    else if (window.Android && Android.saveFile) Android.saveFile(name, 'application/pdf', data)
+    else { const a2 = document.createElement('a'); a2.href = 'data:application/pdf;base64,' + data; a2.download = name; a2.click() }
+  }
+
+  /** Flug ohne GPS von Hand eintragen oder bearbeiten */
+  async function manualFlight() {
+    const sites = [...new Set(mem.map((x) => x.site).filter(Boolean))], now = new Date()
+    const o = await form('Flug von Hand eintragen', [
+      { id: 'd', label: 'Datum', type: 'date', value: now.toISOString().slice(0, 10) }, { id: 't', label: 'Startzeit', type: 'time', value: '12:00' }, { id: 'm', label: 'Dauer in Minuten', type: 'number', value: '30' },
+      { id: 'site', label: 'Startplatz', list: sites }, { id: 'landing', label: 'Landeplatz', list: [...new Set(mem.map((x) => x.landing).filter(Boolean))] }, { id: 'glider', label: 'Schirm', list: [...new Set(mem.map((x) => x.glider).filter(Boolean))] }, { id: 'note', label: 'Notiz' }], 'Eintragen')
+    if (!o) return
+    const t0 = new Date(o.d + 'T' + (o.t || '12:00')).getTime(), min = Math.round(+o.m)
+    if (!isFinite(t0) || !(min > 0)) return toast('Datum, Zeit und Dauer angeben')
+    const find = (n, key) => { if (!n) return null; const r = mem.find((x) => !x.manual && x[key === 'T' ? 'site' : 'landing'] === n); if (r) return key === 'T' ? [r.summary.takeoffLat, r.summary.takeoffLon] : [r.summary.landingLat, r.summary.landingLon]; const s = window.FBSites && FBSites.all().find((x) => x.t === key && x.n === n); return s ? [s.la, s.lo] : null }
+    const ps = find(o.site, 'T') || [NaN, NaN], pl = find(o.landing, 'L') || ps
+    const rec = { id: 'm' + t0, name: 'Handeintrag ' + o.d, manual: true, fixes: [], thermals: [], glides: [], soaring: [], site: o.site, landing: o.landing, glider: o.glider, note: o.note,
+      summary: { takeoffTimeMs: t0, landingTimeMs: t0 + min * 60000, durationS: min * 60, trackLengthM: 0, straightDistM: 0, takeoffAlt: 0, landingAlt: 0, maxAlt: 0, minAlt: 0, maxClimb: 0, maxSink: 0, totalClimb: 0, thermalCount: 0, circlingShare: 0, soaringS: 0, avgSpeedKmh: 0, maxDistFromTakeoffM: 0, takeoffLat: ps[0], takeoffLon: ps[1], landingLat: pl[0], landingLon: pl[1], detectedTakeoff: false } }
+    if (mem.some((r) => r.id === rec.id)) return toast('Zu dieser Zeit gibt es schon einen Flug')
+    await save(rec); mem.push(rec); render(); toast('Flug eingetragen')
+  }
+  async function manualEdit(r) {
+    const s = r.summary
+    const o = await form('Handeintrag bearbeiten', [{ id: 'site', label: 'Startplatz', value: r.site || '' }, { id: 'landing', label: 'Landeplatz', value: r.landing || '' }, { id: 'glider', label: 'Schirm', value: r.glider || '' }, { id: 'm', label: 'Dauer in Minuten', type: 'number', value: String(Math.round(s.durationS / 60)) }, { id: 'note', label: 'Notiz', value: r.note || '' }], 'Speichern')
+    if (!o) return
+    r.site = o.site; r.landing = o.landing; r.glider = o.glider; r.note = o.note
+    const min = Math.round(+o.m); if (min > 0) { s.durationS = min * 60; s.landingTimeMs = s.takeoffTimeMs + min * 60000 }
+    await save(r); render(); toast('Gespeichert')
+  }
+
   function viewMore(v) {
     const row = (ic, t, sub, fn) => { const b = el('<button class="mrow"><i>' + ic + '</i><b>' + t + '</b><span>' + sub + '</span></button>'); b.onclick = fn; v.appendChild(b) }
     row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
     row('⛰', 'Platzdatenbank', (window.FBSites && FBSites.count() ? FBSites.count() + ' Plätze' : 'Start- und Landeplätze laden'), () => { tab = 'sitedb'; render() })
+    row('✎', 'Flug von Hand eintragen', 'ohne GPS, z. B. ältere Flüge', manualFlight)
+    row('▤', 'Flugbuch als PDF', 'speichern, drucken oder teilen', () => exportPdf(false))
+    row('⇧', 'Flugbuch-PDF teilen', 'per Mail, WhatsApp, Cloud …', () => exportPdf(true))
     row('⇩', 'Flüge importieren', 'IGC, GPX, ZIP oder Sicherung', pick)
     row('☁', 'Meine Touren und Sicherung', 'abgleichen, sichern, einlesen', () => openMT())
     v.appendChild(el('<p class="dim" style="margin-top:22px;font-size:13px">Alle Flüge und Orte bleiben auf deinem Handy. Das Internet braucht die App nur für Karten, Gelände und – wenn du es startest – Meine Touren.</p>'))
@@ -687,7 +745,7 @@
     a.onclick = () => m.zoom(1); b.onclick = () => m.zoom(-1); zb.append(a, b, sb2); v.appendChild(zb)
     requestAnimationFrame(() => {
       if (myPos) m.setView(myPos.la, myPos.lo, 12)
-      else if (mem.length) m.setView(mem[0].summary.takeoffLat, mem[0].summary.takeoffLon, 10)
+      else if (mem.some(hasPos)) { const g0 = mem.find(hasPos); m.setView(g0.summary.takeoffLat, g0.summary.takeoffLon, 10) }
       else { const f = FBSites.all()[0]; m.setView(f ? f.la : 47, f ? f.lo : 10.5, 9) }
       if (!myPos && window.Android && Android.locate && !window.__locAsked) { window.__locAsked = true; Android.locate() }
     })
@@ -701,7 +759,7 @@
     const land = placeMode === 'landing', sites = new Map(), none = placeMode === 'area' ? 'Ohne Gebiet' : 'Ohne Ort'
     const pl = (r) => (land ? [r.summary.landingLat, r.summary.landingLon] : [r.summary.takeoffLat, r.summary.takeoffLon])
     const unnamed = [] // Landungen ohne Namen: in Gruppen innerhalb von 300 m zusammenfassen
-    for (const r of mem) {
+    for (const r of mem.filter(hasPos)) {
       if (land && !r.landing) {
         const g = unnamed.find((u) => FBCore.distanceM(u.lat, u.lon, r.summary.landingLat, r.summary.landingLon) <= 300)
         if (g) g.list.push(r); else unnamed.push({ name: 'Unbenannt ' + (unnamed.length + 1), unnamed: true, list: [r], lat: r.summary.landingLat, lon: r.summary.landingLon })
@@ -775,6 +833,7 @@
   let cur = null
   function openDetail(id) {
     const r = mem.find((x) => x.id === id); if (!r) return
+    if (r.manual) return manualEdit(r)
     const fixes = toFixes(r), a = FBCore.analyze(fixes)
     cur = { r, fixes, a, tab: 'map', v3: null }
     const d = $('#detail'); d.hidden = false
@@ -1066,11 +1125,45 @@
       '<label>Notiz</label><textarea id="fnote" rows="3">' + esc(r.note) + '</textarea><div class="row"><button class="btn" id="fsave">Speichern</button></div></div>')
     body.appendChild(f)
     $('#fsave').onclick = async () => { r.site = $('#fsite').value.trim(); if (r.site) setAreaForSite(r.site, $('#far').value.trim()); r.glider = $('#fgl').value.trim(); r.note = $('#fnote').value; const lp = $('#flp').value.trim(), nl = await nameLanding(r, lp); toast(nl > 1 ? 'Gespeichert · Landeplatz für ' + nl + ' Flüge gesetzt' : 'Gespeichert'); $('#detail h1').textContent = r.site || 'Flug' }
-    const ex = el('<div class="card"><div class="row"><button class="btn ghost" id="eigc">IGC speichern</button><button class="btn ghost" id="egpx">GPX speichern</button></div><div class="row" style="margin-top:8px"><button class="btn ghost" id="edel" style="color:#ff5a5f">Flug löschen</button></div></div>')
+    // Wetter am Start (Open-Meteo, gespeichert am Flug)
+    {
+      const wc = el('<div class="card"><b>Wetter am Start</b><div id="wxb" style="margin-top:6px"></div></div>'); body.appendChild(wc)
+      const showWx = () => { const w = r.wx, b = $('#wxb', wc); if (w) { b.innerHTML = '<div>' + Math.round(w.t) + ' °C · Wind ' + FBXC.dirTxt(w.wd) + ' ' + Math.round(w.ws) + ' km/h (Böen ' + Math.round(w.g) + ') · Bewölkung ' + Math.round(w.c) + ' % · Niederschlag ' + num(w.p, 1) + ' mm</div><div class="dim" style="font-size:12px;margin-top:4px">Modellwerte von Open-Meteo für die Startstunde, keine Messung am Platz.</div>' } else { b.innerHTML = '<button class="btn ghost" id="wxgo">Wetter laden</button>'; $('#wxgo', b).onclick = loadWx } }
+      const loadWx = async () => {
+        const b = $('#wxb', wc); b.innerHTML = '<span class="dim">lädt …</span>'
+        try {
+          const d = new Date(s.takeoffTimeMs), day = new Date(s.takeoffTimeMs - 0).toISOString().slice(0, 10), old = Date.now() - s.takeoffTimeMs > 85 * 864e5
+          const q = 'latitude=' + s.takeoffLat + '&longitude=' + s.takeoffLon + '&start_date=' + new Date(s.takeoffTimeMs - 864e5).toISOString().slice(0, 10) + '&end_date=' + new Date(s.takeoffTimeMs + 864e5).toISOString().slice(0, 10) + '&hourly=temperature_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kmh&timezone=UTC'
+          const rr = await http({ url: (old ? 'https://archive-api.open-meteo.com/v1/archive?' : 'https://api.open-meteo.com/v1/forecast?') + q, method: 'GET', headers: { Accept: 'application/json' } })
+          if (rr.status !== 200) throw new Error('HTTP ' + rr.status)
+          const j = JSON.parse(rr.body).hourly, tgt = Math.round(s.takeoffTimeMs / 36e5) * 36e5
+          const i = j.time.findIndex((x) => Date.parse(x + 'Z') === tgt); if (i < 0 || j.wind_speed_10m[i] == null) throw new Error('keine Daten für diesen Tag')
+          r.wx = { t: j.temperature_2m[i], ws: j.wind_speed_10m[i], wd: j.wind_direction_10m[i], g: j.wind_gusts_10m[i], c: j.cloud_cover[i], p: j.precipitation[i] }
+          await save(r); showWx()
+        } catch (e) { b.innerHTML = '<span class="dim">Wetter nicht geladen (' + esc(e.message) + ')</span> <button class="btn ghost sm" id="wxgo">Nochmal</button>'; $('#wxgo', b).onclick = loadWx }
+      }
+      showWx()
+    }
+    // Fotos zum Flug (verkleinert, höchstens 6)
+    {
+      const pc = el('<div class="card"><b>Fotos</b><div id="phg" class="row" style="flex-wrap:wrap;gap:6px;margin:8px 0"></div><button class="btn ghost" id="phadd">Foto hinzufügen</button><input type="file" id="phin" accept="image/*" multiple hidden></div>'); body.appendChild(pc)
+      const draw = () => {
+        const g = $('#phg', pc); g.innerHTML = ''
+        ;(r.photos || []).forEach((u, i) => { const im = el('<img src="' + u + '" style="width:30%;aspect-ratio:1;object-fit:cover;border-radius:10px">'); im.onclick = () => { const m = el('<div class="modal" style="flex-direction:column;gap:10px"><img src="' + u + '" style="max-width:100%;max-height:75vh;border-radius:10px"><div class="row"><button class="btn ghost" id="pdel" style="color:#ff5a5f">Löschen</button><button class="btn ghost" id="pcl">Schließen</button></div></div>'); document.body.appendChild(m); $('#pcl', m).onclick = () => m.remove(); $('#pdel', m).onclick = async () => { r.photos.splice(i, 1); await save(r); m.remove(); draw() } }; g.appendChild(im) })
+        $('#phadd', pc).style.display = (r.photos || []).length >= 6 ? 'none' : ''
+      }
+      const shrink = (file) => new Promise((res) => { const url = URL.createObjectURL(file), im = new Image(); im.onload = () => { const k = Math.min(1, 1024 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.8)) }; im.onerror = () => res(null); im.src = url })
+      $('#phadd', pc).onclick = () => $('#phin', pc).click()
+      $('#phin', pc).onchange = async (e) => { r.photos = r.photos || []; for (const f of [...e.target.files]) { if (r.photos.length >= 6) break; const u = await shrink(f); if (u) r.photos.push(u) } await save(r); draw() }
+      draw()
+    }
+    const ex = el('<div class="card"><div class="row"><button class="btn ghost" id="eigc">IGC speichern</button><button class="btn ghost" id="egpx">GPX speichern</button></div><div class="row" style="margin-top:8px"><button class="btn ghost" id="sigc">IGC teilen</button><button class="btn ghost" id="sgpx">GPX teilen</button></div><div class="row" style="margin-top:8px"><button class="btn ghost" id="edel" style="color:#ff5a5f">Flug löschen</button></div></div>')
     body.appendChild(ex)
     const out = (name, mime, txt) => { const b64 = btoa(unescape(encodeURIComponent(txt))); if (window.Android && Android.saveFile) Android.saveFile(name, mime, b64); else { const a2 = document.createElement('a'); a2.href = 'data:' + mime + ';base64,' + b64; a2.download = name; a2.click() } }
     const base = new Date(s.takeoffTimeMs).toISOString().slice(0, 10) + (r.site ? '-' + r.site.replace(/[^A-Za-z0-9ÄÖÜäöüß]+/g, '_') : '')
     $('#eigc').onclick = () => out(base + '.igc', 'application/octet-stream', FBCore.writeIgc(fixes, '', r.glider))
+    $('#sigc').onclick = () => share(base + '.igc', 'application/octet-stream', b64(FBCore.writeIgc(fixes, '', r.glider)))
+    $('#sgpx').onclick = () => share(base + '.gpx', 'application/gpx+xml', b64(FBCore.writeGpx(fixes, r.site || 'Flug')))
     $('#egpx').onclick = () => out(base + '.gpx', 'application/gpx+xml', FBCore.writeGpx(fixes, r.site || 'Flug'))
     $('#edel').onclick = async () => { if (!(await ask('Diesen Flug löschen? Beim Abgleich mit Meine Touren kommt er nicht zurück.', 'Löschen', true))) return; await deleteFlights([r]); closeDetail() }
   }
