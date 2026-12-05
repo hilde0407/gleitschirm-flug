@@ -15,6 +15,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.Vibrator;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.content.SharedPreferences;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -24,24 +30,35 @@ import java.util.Locale;
  * Zeichnet den Flug im Vordergrund-Dienst auf (läuft auch bei gesperrtem Bildschirm).
  * Jeder Punkt wird sofort an die Datei rec.csv angehängt: "ms,lat,lon,alt,speed" – übersteht Abstürze.
  */
-public class RecorderService extends Service implements LocationListener {
+public class RecorderService extends Service implements LocationListener, SensorEventListener {
     static volatile boolean running = false;
     static volatile int count = 0;
     static volatile long startMs = 0;
     static volatile double lat, lon, alt, speed, vario, acc;
     static volatile long lastFixMs = 0;
+    static volatile double baroAlt = Double.NaN;   // Höhe aus dem Luftdruck (relativ zur Normalatmosphäre)
+    static volatile boolean hasBaro = false;
+    static volatile int alarmState = 0;
+    static volatile long testUntil = 0; static volatile double testVal = 0;
+    static VarioSound sound;
     private static final String CH = "rec";
 
     private LocationManager lm;
     private FileOutputStream out;
     private PowerManager.WakeLock wl;
     private double lastAlt = Double.NaN, smooth = Double.NaN;
+    private SensorManager sm;
+    private double altLP = Double.NaN; private long lastLP = 0;
+    private final double[] hist = new double[8]; private final long[] histT = new long[8]; private int hi = 0, hn = 0; private long lastPush = 0;
+    private double bVario = 0; private boolean baroOk = false;
+    private Thread tick;
     private long lastT = 0;
 
     static File file(Context c) { return new File(c.getFilesDir(), "rec.csv"); }
 
     @Override
     public int onStartCommand(Intent in, int flags, int id) {
+        ctx = getApplicationContext();
         if (running) return START_STICKY;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(CH, "Flugaufzeichnung", NotificationManager.IMPORTANCE_LOW));
@@ -63,9 +80,67 @@ public class RecorderService extends Service implements LocationListener {
             return START_NOT_STICKY;
         }
         running = true; startMs = System.currentTimeMillis(); lastFixMs = 0;
+        sound = new VarioSound(); applyOpts(sound); sound.start();
+        sm = (SensorManager) getSystemService(SENSOR_SERVICE);
+        Sensor ps = sm.getDefaultSensor(Sensor.TYPE_PRESSURE);
+        hasBaro = ps != null;
+        if (ps != null) sm.registerListener(this, ps, SensorManager.SENSOR_DELAY_GAME);
+        tick = new Thread(new Runnable() { @Override public void run() { while (running) { try { Thread.sleep(250); } catch (InterruptedException e) { return; } update(); } } });
+        tick.setDaemon(true); tick.start();
         count = 0;
         try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(file(this)))) { while (r.readLine() != null) count++; } catch (Exception ignored) { }
         return START_STICKY;
+    }
+
+    static SharedPreferences prefs(Context c) { return c.getSharedPreferences("fb_rec", MODE_PRIVATE); }
+
+    static void applyOpts(VarioSound v) {
+        if (v == null || ctx == null) return;
+        SharedPreferences p = prefs(ctx);
+        v.enabled = p.getBoolean("snd", true);
+        v.volume = p.getInt("vol", 80) / 100.0;
+        v.climbMin = p.getFloat("climb", 0.3f);
+        v.sinkAlarm = p.getFloat("sink", -2.5f);
+    }
+    static Context ctx;
+
+    @Override
+    public void onSensorChanged(SensorEvent e) {
+        double p = e.values[0];
+        double a = 44330.0 * (1.0 - Math.pow(p / 1013.25, 1.0 / 5.255));
+        long now = System.currentTimeMillis();
+        if (Double.isNaN(altLP)) { altLP = a; lastLP = now; }
+        double dt = Math.max(0.001, (now - lastLP) / 1000.0); lastLP = now;
+        altLP += (a - altLP) * (dt / (0.35 + dt));
+        baroAlt = altLP; baroOk = true;
+    }
+    @Override public void onAccuracyChanged(Sensor s, int a) { }
+
+    /** alle 250 ms: Vario aus Luftdruck (sonst GPS), Töne und Höhenwarnung nachführen */
+    private void update() {
+        long now = System.currentTimeMillis();
+        double v = vario;
+        if (baroOk && !Double.isNaN(altLP)) {
+            hist[hi] = altLP; histT[hi] = now; hi = (hi + 1) % hist.length; if (hn < hist.length) hn++;
+            // Höhe von vor etwa 1,5 s
+            int k = -1; for (int i = 0; i < hn; i++) { double age = (now - histT[i]) / 1000.0; if (age >= 1.0 && (k < 0 || age < (now - histT[k]) / 1000.0)) k = i; }
+            if (k >= 0) { double age = (now - histT[k]) / 1000.0; double raw = (altLP - hist[k]) / age; bVario += (raw - bVario) * 0.45; }
+            v = bVario; vario = v;
+        }
+        VarioSound sd = sound; if (sd == null) return;
+        if (now < testUntil) v = testVal;
+        sd.vario = v;
+        // Höhenwarnung (GPS-Höhe in m MSL)
+        SharedPreferences p = prefs(this);
+        double ceil = p.getFloat("ceil", 0), floor = p.getFloat("floor", 0), a = alt;
+        int al = 0;
+        if (lastFixMs > 0 && now - lastFixMs < 10000) {
+            if (ceil > 0 && a >= ceil) al = 1; else if (floor > 0 && a <= floor && a > 0) al = 2;
+        }
+        if (al != alarmState) {
+            alarmState = al; sd.alarm = al;
+            if (al != 0 && p.getBoolean("vibe", true)) { try { ((Vibrator) getSystemService(VIBRATOR_SERVICE)).vibrate(new long[]{0, 400, 200, 400, 200, 400}, -1); } catch (Exception ignored) { } }
+        }
     }
 
     @Override
@@ -75,7 +150,7 @@ public class RecorderService extends Service implements LocationListener {
         double a = l.getAltitude(), sp = l.hasSpeed() ? l.getSpeed() : 0;
         // Vario aus geglätteter GPS-Höhe
         smooth = Double.isNaN(smooth) ? a : smooth + 0.3 * (a - smooth);
-        if (!Double.isNaN(lastAlt) && t > lastT) vario = (smooth - lastAlt) / ((t - lastT) / 1000.0);
+        if (!baroOk && !Double.isNaN(lastAlt) && t > lastT) vario = (smooth - lastAlt) / ((t - lastT) / 1000.0);
         lastAlt = smooth; lastT = t;
         lat = l.getLatitude(); lon = l.getLongitude(); alt = a; speed = sp; acc = l.hasAccuracy() ? l.getAccuracy() : 0; lastFixMs = System.currentTimeMillis();
         try {
@@ -91,7 +166,9 @@ public class RecorderService extends Service implements LocationListener {
 
     @Override
     public void onDestroy() {
-        running = false;
+        running = false; alarmState = 0;
+        if (sound != null) { sound.stop(); sound = null; }
+        try { if (sm != null) sm.unregisterListener(this); } catch (Exception ignored) { }
         try { if (lm != null) lm.removeUpdates(this); } catch (Exception ignored) { }
         try { if (out != null) out.close(); } catch (Exception ignored) { }
         if (wl != null && wl.isHeld()) wl.release();

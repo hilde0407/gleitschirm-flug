@@ -138,15 +138,15 @@
     if (!bx) throw new Error(errs.join(' | ') || 'keine Antwort')
     // Kacheln von 2° Breite und 3° Länge
     const tiles = []
-    for (let la = bx[0]; la < bx[1]; la += 2) for (let lo = bx[2]; lo < bx[3]; lo += 3) tiles.push([la, Math.min(la + 2, bx[1]), lo, Math.min(lo + 3, bx[3])])
+    for (let la = bx[0]; la < bx[1]; la += 1) for (let lo = bx[2]; lo < bx[3]; lo += 1.5) tiles.push([la, Math.min(la + 1, bx[1]), lo, Math.min(lo + 1.5, bx[3])])
     const all2 = new Map(); let fail = 0, lastWhy = ''
     for (let i = 0; i < tiles.length; i++) {
       const [s0, n0, w0, e0] = tiles[i]
       stop()
-      say(iso + ': Kachel ' + (i + 1) + ' von ' + tiles.length + ' · ' + all2.size + ' Plätze', 0.1 + 0.88 * i / tiles.length)
-      const q = 'north=' + n0 + '&south=' + s0 + '&east=' + e0 + '&west=' + w0 + '&style=detailled&limit=3000'
+      say(iso + ': Kachel ' + (i + 1) + ' von ' + tiles.length + ' · ' + all2.size + ' Plätze' + (fail ? ' · ' + fail + ' Fehler (' + lastWhy + ')' : ''), 0.1 + 0.88 * i / tiles.length)
+      const q0 = 'north=' + n0 + '&south=' + s0 + '&east=' + e0 + '&west=' + w0
       let got = null
-      for (const u of [HOSTS[0] + '/api/getBoundingBoxSites.php?' + q, HOSTS[0] + '/api/geojson/getBoundingBoxSites.php?' + q, HOSTS[1] + '/api/getBoundingBoxSites.php?' + q]) {
+      for (const u of [HOSTS[0] + '/api/getBoundingBoxSites.php?' + q0 + '&style=detailled&limit=500', HOSTS[0] + '/api/getBoundingBoxSites.php?' + q0 + '&limit=500', HOSTS[0] + '/api/geojson/getBoundingBoxSites.php?' + q0 + '&limit=500', HOSTS[1] + '/api/getBoundingBoxSites.php?' + q0 + '&limit=500']) {
         try { got = await ask(u, iso, http); break } catch (e) { lastWhy = e.message }
       }
       if (got) for (const x of got) all2.set(x.t + x.n + x.la.toFixed(4) + x.lo.toFixed(4), x); else fail++

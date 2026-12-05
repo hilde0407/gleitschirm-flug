@@ -405,6 +405,35 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() { @Override public void run() { stopService(new Intent(MainActivity.this, RecorderService.class)); } });
         }
 
+        /** Einstellungen für Töne und Höhenwarnung: JSON {snd, vol, climb, sink, ceil, floor, vibe} */
+        @JavascriptInterface
+        public void recOpts(String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                android.content.SharedPreferences.Editor e = RecorderService.prefs(MainActivity.this).edit();
+                if (o.has("snd")) e.putBoolean("snd", o.getBoolean("snd"));
+                if (o.has("vol")) e.putInt("vol", o.getInt("vol"));
+                if (o.has("climb")) e.putFloat("climb", (float) o.getDouble("climb"));
+                if (o.has("sink")) e.putFloat("sink", (float) o.getDouble("sink"));
+                if (o.has("ceil")) e.putFloat("ceil", (float) o.getDouble("ceil"));
+                if (o.has("floor")) e.putFloat("floor", (float) o.getDouble("floor"));
+                if (o.has("vibe")) e.putBoolean("vibe", o.getBoolean("vibe"));
+                e.apply();
+                RecorderService.ctx = getApplicationContext();
+                RecorderService.applyOpts(RecorderService.sound);
+            } catch (Exception ignored) { }
+        }
+
+        /** Tonprobe: simuliert ein paar Sekunden Steigen (v>0) oder Sinken (v<0). Läuft nur während einer Aufzeichnung; sonst kurz ein eigener Ton. */
+        @JavascriptInterface
+        public void recTest(double v) {
+            RecorderService.testVal = v; RecorderService.testUntil = System.currentTimeMillis() + 4000;
+            if (!RecorderService.running) {
+                final VarioSound t = new VarioSound(); RecorderService.ctx = getApplicationContext(); RecorderService.applyOpts(t); t.vario = v; t.start();
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() { @Override public void run() { t.stop(); } }, 4000);
+            }
+        }
+
         @JavascriptInterface
         public String recStatus() {
             try {
@@ -415,6 +444,7 @@ public class MainActivity extends Activity {
                 o.put("lat", RecorderService.lat); o.put("lon", RecorderService.lon);
                 o.put("alt", RecorderService.alt); o.put("speed", RecorderService.speed);
                 o.put("vario", RecorderService.vario); o.put("acc", RecorderService.acc);
+                o.put("baro", RecorderService.hasBaro); o.put("alarm", RecorderService.alarmState);
                 o.put("age", RecorderService.lastFixMs == 0 ? -1 : System.currentTimeMillis() - RecorderService.lastFixMs);
                 o.put("file", RecorderService.file(MainActivity.this).length());
                 return o.toString();
