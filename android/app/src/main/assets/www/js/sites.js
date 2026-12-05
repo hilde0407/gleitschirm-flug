@@ -120,6 +120,48 @@
     throw new Error(why || 'keine Antwort')
   }
 
+  /** OpenStreetMap-Elemente (Overpass, out center tags) -> Plätze */
+  function parseOsm(text, iso) {
+    let j; try { j = JSON.parse(text) } catch (e) { return [] }
+    const out = [], seen = new Set()
+    const yes = (v) => v === 'yes' || v === 'permissive'
+    for (const e of (j && j.elements) || []) {
+      const t = e.tags || {}, la = e.lat != null ? e.lat : e.center && e.center.lat, lo = e.lon != null ? e.lon : e.center && e.center.lon
+      if (la == null || lo == null) continue
+      const name = String(t.name || t['name:de'] || '').trim()
+      const kinds = []
+      if (yes(t['free_flying:takeoff']) || t['free_flying:site'] === 'takeoff') kinds.push('T')
+      if (yes(t['free_flying:landing']) || t['free_flying:site'] === 'landing') kinds.push('L')
+      if (!kinds.length && /landeplatz|landing|atterrissage|landeplaats/i.test(name)) kinds.push('L')
+      if (!kinds.length && /startplatz|takeoff|décollage|decollage|decollo|start/i.test(name)) kinds.push('T')
+      for (const k of kinds) {
+        const n = name || (k === 'T' ? 'Startplatz' : 'Landeplatz')
+        const key = k + n + la.toFixed(4) + lo.toFixed(4); if (seen.has(key)) continue; seen.add(key)
+        out.push({ n: n.slice(0, 60), la: Math.round(la * 1e5) / 1e5, lo: Math.round(lo * 1e5) / 1e5, t: k, h: '', c: iso, id: 'osm' + e.id })
+      }
+    }
+    return out
+  }
+
+  /** Ersatzquelle OpenStreetMap über Overpass */
+  async function loadOsm(iso, http, say, stop) {
+    const q = '[out:json][timeout:180];area["ISO3166-1"="' + iso + '"][admin_level=2]->.a;nwr["sport"="free_flying"](area.a);out center tags;'
+    let why = ''
+    for (const h of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
+      for (let k = 0; k < 2; k++) {
+        stop(); say(iso + ': OpenStreetMap (' + h.replace(/^https:\/\/|\/api.*/g, '') + ') …', 0.3)
+        try {
+          const r = await http({ url: h + '?data=' + encodeURIComponent(q), method: 'GET', headers: { Accept: '*/*', 'User-Agent': 'Flugbuch/1.0 (Android)' } })
+          if (r.status >= 200 && r.status < 300) { const s = parseOsm(String(r.body || ''), iso); if (s.length) return s; why = 'OSM: keine Plätze'; break }
+          why = 'OSM HTTP ' + r.status
+          if (r.status === 429 || r.status === 504 || r.status === 503) { await sleep(3000); continue }
+          break
+        } catch (e) { why = 'OSM: ' + String((e && e.message) || e).slice(0, 40); await sleep(1500) }
+      }
+    }
+    throw new Error(why)
+  }
+
   /** Land laden: erst als Ganzes, sonst in Kacheln. http(q) -> {status, body}. progress(text). Gibt die Zahl der Plätze zurück. */
   async function load(iso, http, progress, cancel) {
     iso = iso.toUpperCase()
@@ -134,6 +176,10 @@
         if (sites.length) { say(iso + ': speichere …', 0.99); await put(iso, sites); return sites.length }
       } catch (e) { errs.push(h.replace(/^https:\/\/(www\.)?/, '') + ': ' + e.message) }
     }
+    try {
+      const os = await loadOsm(iso, http, say, stop)
+      say(iso + ': speichere …', 0.99); await put(iso, os); return os.length
+    } catch (e) { if (/abgebrochen/.test(e.message)) throw e; errs.push(e.message) }
     const bx = BOX[iso]
     if (!bx) throw new Error(errs.join(' | ') || 'keine Antwort')
     // Kacheln von 2° Breite und 3° Länge
@@ -169,6 +215,6 @@
     }
     return best
   }
-  root.FBSites = { COUNTRIES, parse, parseGeo, init, load, remove, nearest, dist, all: () => all, meta: () => meta, count: () => all.length }
+  root.FBSites = { COUNTRIES, parse, parseGeo, parseOsm, init, load, remove, nearest, dist, all: () => all, meta: () => meta, count: () => all.length }
   if (typeof module !== 'undefined') module.exports = root.FBSites
 })(typeof window !== 'undefined' ? window : globalThis)
