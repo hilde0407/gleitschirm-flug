@@ -963,6 +963,33 @@
       lastOn = on; lastN = st.file
     }
     window.recDenied = () => { lastOn = null; paint() }
+    // Töne und Höhenwarnung (bleibt beim Neuzeichnen der Aufzeichnungsansicht stehen)
+    const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
+    const pushOpts = () => { try { localStorage.setItem('fb_rec', JSON.stringify(RO)) } catch (e) { /* egal */ } try { window.Android && Android.recOpts && Android.recOpts(JSON.stringify(RO)) } catch (e) { /* egal */ } }
+    const so = el('<div class="card" id="rset"><b>Töne und Warnungen</b>' +
+      '<label class="row sp" style="margin-top:10px"><span>Vario-Töne</span><input type="checkbox" id="osnd"></label>' +
+      '<label style="margin-top:8px">Lautstärke <span class="dim" id="ovolv"></span></label><input type="range" id="ovol" min="10" max="100" step="5">' +
+      '<label style="margin-top:8px">Steigton ab <span class="dim" id="oclv"></span></label><input type="range" id="ocl" min="0.1" max="1.5" step="0.1">' +
+      '<label style="margin-top:8px">Sinkalarm ab <span class="dim" id="oskv"></span></label><input type="range" id="osk" min="-6" max="-1" step="0.5">' +
+      '<label style="margin-top:8px">Höhenwarnung: Obergrenze (m MSL, 0 = aus)</label><input type="number" id="oce" inputmode="numeric" min="0" step="50">' +
+      '<label style="margin-top:8px">Höhenwarnung: Untergrenze (m MSL, 0 = aus)</label><input type="number" id="ofl" inputmode="numeric" min="0" step="50">' +
+      '<label class="row sp" style="margin-top:10px"><span>Vibration bei Höhenwarnung</span><input type="checkbox" id="ovi"></label>' +
+      '<div class="row" style="margin-top:10px;gap:8px"><button class="btn ghost sm" id="otu">▲ Steigen testen</button><button class="btn ghost sm" id="otd">▼ Sinken testen</button></div>' +
+      '<div class="dim" style="font-size:13px;margin-top:10px" id="obaro"></div>' +
+      '<div class="dim" style="font-size:12px;margin-top:6px">Die Höhenwarnung nutzt die GPS-Höhe. Eine Luftraumwarnung gibt es nicht – dafür fehlen Luftraumdaten.</div></div>')
+    d.appendChild(so)
+    const sync = () => {
+      $('#osnd', so).checked = RO.snd; $('#ovol', so).value = RO.vol; $('#ocl', so).value = RO.climb; $('#osk', so).value = RO.sink
+      $('#oce', so).value = RO.ceil || ''; $('#ofl', so).value = RO.floor || ''; $('#ovi', so).checked = RO.vibe
+      $('#ovolv', so).textContent = RO.vol + ' %'; $('#oclv', so).textContent = '+' + (+RO.climb).toFixed(1) + ' m/s'; $('#oskv', so).textContent = (+RO.sink).toFixed(1) + ' m/s'
+    }
+    sync(); pushOpts()
+    const bind = (id, key, conv) => { $(id, so).oninput = (e) => { RO[key] = conv(e.target); sync(); pushOpts() } }
+    bind('#osnd', 'snd', (t) => t.checked); bind('#ovol', 'vol', (t) => +t.value); bind('#ocl', 'climb', (t) => +t.value); bind('#osk', 'sink', (t) => +t.value)
+    bind('#oce', 'ceil', (t) => +t.value || 0); bind('#ofl', 'floor', (t) => +t.value || 0); bind('#ovi', 'vibe', (t) => t.checked)
+    $('#otu', so).onclick = () => { try { Android.recTest(3) } catch (e) { /* egal */ } }
+    $('#otd', so).onclick = () => { try { Android.recTest(-3.5) } catch (e) { /* egal */ } }
+    try { const s0 = recSt(); $('#obaro', so).textContent = s0.baro ? 'Luftdrucksensor gefunden – das Vario misst damit genauer als per GPS.' : 'Kein Luftdrucksensor gefunden – das Vario wird aus der GPS-Höhe berechnet (träger).' } catch (e) { /* egal */ }
     paint(); recTimer = setInterval(paint, 1000)
   }
 

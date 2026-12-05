@@ -169,3 +169,8 @@ canvas.map,canvas.chart{border-radius:var(--r)}
 table.fc{margin-top:8px;font-size:.86rem}table.fc th{font-size:.72rem;text-align:left}table.fc td{text-align:left;padding:5px 3px;white-space:nowrap}
 table.fc tr+tr td{border-top:1px solid var(--line)}
 .dt{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:var(--up)}.dt.warn{background:#ffb703}.dt.bad{background:var(--down)}
+.recv{overflow-y:auto;display:block}
+.recv>#top{position:sticky;top:0;z-index:2;background:#0b1a2e}
+.recb{overflow:visible}
+.recv>#rset{margin:0 14px 100px}
+.recv input[type=range]{width:100%}
