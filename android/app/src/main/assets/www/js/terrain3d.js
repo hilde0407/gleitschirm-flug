@@ -214,9 +214,10 @@
     self.zoomBy = (f) => { zoom = Math.max(0.3, Math.min(8, zoom * f)); self.draw() }
     self.exaggerate = (f) => { zex = Math.max(1, Math.min(4, zex * f)); self.draw() }
     self.resetView = () => { yaw = 0.6; pitch = 0.55; zoom = 1; self.draw() }
+    self.speed = 60 // Flugsekunden pro Sekunde
     self.play = (on) => {
       playing = on; clearInterval(timer)
-      if (on) { if (pos >= sum.landingIdx) pos = sum.takeoffIdx; timer = setInterval(() => { pos += 4; if (pos >= sum.landingIdx) { pos = sum.landingIdx; self.play(false); if (self.onStop) self.onStop() } self.draw() }, 40) }
+      if (on) { if (pos >= sum.landingIdx) pos = sum.takeoffIdx; let tc = fixes[pos].t; timer = setInterval(() => { tc += self.speed * 40; while (pos < sum.landingIdx && fixes[pos + 1].t <= tc) pos++; if (pos >= sum.landingIdx) { pos = sum.landingIdx; self.play(false); if (self.onStop) self.onStop() } self.draw() }, 40) }
     }
     self.isPlaying = () => playing
     self.destroy = () => { dead = true; clearInterval(timer); try { const e = gl && gl.getExtension('WEBGL_lose_context'); e && e.loseContext() } catch (e) { /* egal */ } }

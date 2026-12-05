@@ -65,9 +65,10 @@
     self.getPos = () => pos
     self.zoomBy = (f) => { zoom = Math.max(0.4, Math.min(6, zoom * f)); self.draw() }
     self.resetView = () => { yaw = -0.6; pitch = 0.9; zoom = 1; self.draw() }
+    self.speed = 60 // Flugsekunden pro Sekunde
     self.play = function (on) {
       playing = on; clearInterval(timer)
-      if (on) { if (pos >= sum.landingIdx) pos = sum.takeoffIdx; timer = setInterval(() => { pos += 4; if (pos >= sum.landingIdx) { pos = sum.landingIdx; self.play(false); if (self.onStop) self.onStop() } self.draw() }, 40) }
+      if (on) { if (pos >= sum.landingIdx) pos = sum.takeoffIdx; let tc = fixes[pos].t; timer = setInterval(() => { tc += self.speed * 40; while (pos < sum.landingIdx && fixes[pos + 1].t <= tc) pos++; if (pos >= sum.landingIdx) { pos = sum.landingIdx; self.play(false); if (self.onStop) self.onStop() } self.draw() }, 40) }
     }
     self.isPlaying = () => playing
     self.destroy = () => clearInterval(timer)

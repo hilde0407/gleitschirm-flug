@@ -541,7 +541,11 @@
     const row = el('<div class="row" style="margin-top:8px;flex-wrap:wrap"></div>')
     const play = el('<button class="btn sm">▶ Abspielen</button>'), reset = el('<button class="btn ghost sm">Ansicht</button>'), zi = el('<button class="btn ghost sm">＋</button>'), zo = el('<button class="btn ghost sm">－</button>'), hi = el('<button class="btn ghost sm">Höhe ↑</button>'), lo = el('<button class="btn ghost sm">Höhe ↓</button>')
     const sat = el('<button class="btn ghost sm">' + (styleNow() === 'sat' ? 'Karte' : 'Satellit') + '</button>')
-    row.append(play, reset, zi, zo, hi, lo, sat); body.appendChild(row)
+    const SPD = [10, 30, 60, 120, 300], spd = el('<button class="btn ghost sm"></button>')
+    let spi = 2; try { const k = SPD.indexOf(+localStorage.getItem('fb_speed')); if (k >= 0) spi = k } catch (e) {}
+    const spdTxt = () => (spd.textContent = '⏩ ' + SPD[spi] + '×')
+    spdTxt()
+    row.append(play, spd, reset, zi, zo, hi, lo, sat); body.appendChild(row)
     const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl)
     const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen und neigen · zwei Finger = zoomen · Regler = Zeitpunkt · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
     let v = null, token = cur
@@ -565,7 +569,8 @@
       wire(tv, true)
     } catch (e) { simple() }
     sat.onclick = async () => { if (!v || !v.setStyle) return toast('Nur mit Gelände möglich'); const n = v.getStyle() === 'sat' ? 'map' : 'sat'; await v.setStyle(n); if (v.getStyle() === n) { setStyleNow(n); sat.textContent = n === 'sat' ? 'Karte' : 'Satellit' } }
-    play.onclick = () => { const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
+    spd.onclick = () => { spi = (spi + 1) % SPD.length; try { localStorage.setItem('fb_speed', SPD[spi]) } catch (e) {} spdTxt(); if (v) v.speed = SPD[spi] }
+    play.onclick = () => { v.speed = SPD[spi]; const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
     sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
     reset.onclick = () => v.resetView(); zi.onclick = () => v.zoomBy(1.25); zo.onclick = () => v.zoomBy(0.8)
     hi.onclick = () => v.exaggerate && v.exaggerate(1.3); lo.onclick = () => v.exaggerate && v.exaggerate(1 / 1.3)
