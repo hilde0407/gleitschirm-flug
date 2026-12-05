@@ -280,8 +280,8 @@
 
   // ---------- Ansichten ----------
   let tab = 'start', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'site'
-  let listGroup = 'none', search = '', selMode = false; const sel = new Set(); let openTrip = null
-  const TABS = { start: 'Flugbuch', flights: 'Flüge', trips: 'Reisen', stats: 'Statistik', places: 'Orte', more: 'Mehr' }
+  let listGroup = 'log', search = '', selMode = false; const sel = new Set(); let openTrip = null
+  const TABS = { start: 'Flugbuch', flights: 'Flugbuch', trips: 'Reisen', stats: 'Statistik', places: 'Orte', more: 'Mehr' }
 
   function render() {
     const hl = (tab === 'trips' || tab === 'stats') ? 'more' : tab
@@ -376,16 +376,39 @@
     return w
   }
 
+  const hm = (sec) => { sec = Math.round(sec); return Math.floor(sec / 3600) + ':' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0') }
+  /** Logbuch wie im Papier-Flugbuch: laufende Nummer, Datum, Start, Landung, Schirm, Dauer – je Jahr mit Summe und Übertrag. */
+  function logbook(v, list) {
+    const asc = [...mem].sort((a, b) => a.summary.takeoffTimeMs - b.summary.takeoffTimeMs), nr = new Map(asc.map((r, i) => [r.id, i + 1]))
+    const all = FBCore.Stats.between(mem, 0, 9e15), tot = mem.reduce((x, r) => x + r.summary.durationS, 0)
+    v.appendChild(el('<div class="logtot"><div><b>' + all.flights + '</b><small>Flüge</small></div><div><b>' + hm(tot) + '</b><small>Stunden gesamt</small></div><div><b>' + num(all.trackKm, 0) + '</b><small>km</small></div></div>'))
+    const years = [...new Set(list.map((r) => new Date(r.summary.takeoffTimeMs).getFullYear()))].sort((a, b) => b - a)
+    for (const y of years) {
+      const L = list.filter((r) => new Date(r.summary.takeoffTimeMs).getFullYear() === y).sort((a, b) => b.summary.takeoffTimeMs - a.summary.takeoffTimeMs)
+      const sec = L.reduce((x, r) => x + r.summary.durationS, 0), upto = mem.filter((r) => new Date(r.summary.takeoffTimeMs).getFullYear() <= y)
+      v.appendChild(el('<div class="gh"><b>' + y + '</b><span class="dim">' + L.length + ' Flüge · ' + hm(sec) + ' h</span></div>'))
+      v.appendChild(el('<div class="lrow lhead"><span>Nr.</span><span>Datum</span><span>Dauer</span></div>'))
+      for (const r of L) {
+        const s = r.summary, d = new Date(s.takeoffTimeMs)
+        const row = el('<div class="lrow' + (selMode && sel.has(r.id) ? ' sel' : '') + '"><span class="ln">' + (selMode ? (sel.has(r.id) ? '☑ ' : '☐ ') : '') + nr.get(r.id) + '</span><span class="ld">' + fmtDate(s.takeoffTimeMs) + ' ' + fmtTime(s.takeoffTimeMs) + '</span><span class="lt">' + hm(s.durationS) + '</span>' +
+          '<span class="lp">' + esc(r.site || 'Start ?') + ' → ' + esc(r.landing || 'Landung ?') + '</span><span class="lg">' + esc(r.glider || '') + '</span></div>')
+        row.onclick = () => { if (selMode) { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); render() } else openDetail(r.id) }
+        v.appendChild(row)
+      }
+      v.appendChild(el('<div class="lsum"><span>Summe ' + y + '</span><b>' + hm(sec) + ' h</b></div><div class="lsum"><span>Übertrag gesamt bis ' + y + '</span><b>' + hm(upto.reduce((x, r) => x + r.summary.durationS, 0)) + ' h · ' + upto.length + ' Flüge</b></div>'))
+    }
+  }
   function viewFlights(v) {
-    if (!mem.length) { v.innerHTML = '<div class="empty"><div class="big">Noch keine Flüge</div><p>Mit „+ Import“ IGC- oder GPX-Dateien (auch ZIP) laden, mit ☁ von Meine Touren holen – oder eine Datei aus dem Dateimanager mit Flugbuch öffnen.</p></div>'; return }
+    if (!mem.length) { v.innerHTML = '<div class="empty"><div class="big">Noch keine Flüge</div><p>Mit „＋ Import“ IGC- oder GPX-Dateien (auch ZIP) laden, mit ☁ von Meine Touren holen – oder eine Datei aus dem Dateimanager mit Flugbuch öffnen.</p></div>'; return }
     const inp = el('<input type="search" placeholder="Suchen: Ort, Gebiet, Schirm, Notiz" value="' + esc(search) + '">')
     inp.oninput = () => { search = inp.value; const pos = inp.selectionStart; render(); const n = $('#view input'); if (n) { n.focus(); n.setSelectionRange(pos, pos) } }
     v.appendChild(inp)
-    v.appendChild(chipRow([['none', 'Alle'], ['day', 'Tag'], ['site', 'Ort'], ['area', 'Gebiet'], ['trip', 'Reise']], listGroup, (k) => { listGroup = k; render() }))
+    v.appendChild(chipRow([['log', 'Logbuch'], ['none', 'Karten'], ['day', 'Tag'], ['site', 'Ort'], ['area', 'Gebiet'], ['trip', 'Reise']], listGroup, (k) => { listGroup = k; render() }))
     const q = search.trim().toLowerCase()
     const list = q ? mem.filter((r) => (r.site + ' ' + areaName(r) + ' ' + r.glider + ' ' + r.note + ' ' + r.name).toLowerCase().includes(q)) : mem
     if (!list.length) { v.appendChild(el('<div class="empty">Nichts gefunden.</div>')); return }
-    for (const g of FBGroups.group(list, listGroup, ctx())) {
+    if (listGroup === 'log') logbook(v, list)
+    else for (const g of FBGroups.group(list, listGroup, ctx())) {
       if (g.title) v.appendChild(el('<div class="gh"><b>' + esc(g.title) + '</b><span class="dim">' + sumLine(g.sum) + '</span></div>'))
       for (const r of g.items) v.appendChild(flightCard(r, true))
     }
