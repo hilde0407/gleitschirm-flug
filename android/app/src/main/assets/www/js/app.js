@@ -341,7 +341,7 @@
       const was = cancelled; lock(false)
       const res = (t) => { const x = $('#sdres', v); if (x) x.textContent = t }
       if (was) { if (ok) { render(); toast('Abgebrochen – geladene Länder bleiben gespeichert') } else res('Abgebrochen.'); return }
-      if (!bad.length) { toast(ok + (ok === 1 ? ' Land' : ' Länder') + ' geladen'); render() } else { res(ok + ' geladen. Fehler bei ' + bad.join(', ') + ': ' + why); if (ok) toast(ok + ' geladen') }
+      if (!bad.length) { toast(ok + (ok === 1 ? ' Land' : ' Länder') + ' geladen'); render(); const nt = Object.values(FBSites.notes).filter(Boolean); if (nt.length) setTimeout(() => { const x = $('#sdres'); if (x) x.textContent = nt[0] }, 50) } else { res(ok + ' geladen. Fehler bei ' + bad.join(', ') + ': ' + why); if (ok) toast(ok + ' geladen') }
     }
     v.appendChild(el('<p class="dim" style="margin:4px 0 12px">Start- und Landeplätze aus der freien Datenbank von ParaglidingEarth. Sie werden einmal geladen und liegen dann auf dem Handy. Neue Flüge bekommen daraus automatisch Start- und Landeplatz, wenn du keinen eigenen Namen vergeben hast.</p>'))
     v.appendChild(el('<div id="sdprog" class="card" hidden><div class="row sp"><b>Plätze werden geladen</b><span id="sdpct" class="dim">0 %</span></div><div class="pgbar"><div id="sdbar"></div></div><div id="sdmsg" class="dim" style="font-size:13px;margin:8px 0;word-break:break-word">…</div><button class="btn ghost sm" id="sdcancel">Abbrechen</button></div>'))

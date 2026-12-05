@@ -98,6 +98,7 @@
   const BOX = { DE: [47.2, 55.1, 5.8, 15.1], AT: [46.3, 49.1, 9.5, 17.2], CH: [45.8, 47.9, 5.9, 10.6], IT: [36.6, 47.1, 6.6, 18.6], FR: [41.3, 51.2, -5.2, 9.7] }
   const HOSTS = ['https://www.paragliding.earth', 'https://www.paraglidingearth.com']
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  const notes = {} // Hinweis je Land, wenn nicht ParaglidingEarth die Quelle war
 
   /** eine Adresse abfragen (bei 503/429 bis zu 3 Mal mit Pause) -> Plätze oder wirft Fehlertext */
   async function ask(url, iso, http) {
@@ -173,15 +174,16 @@
       stop()
       try {
         const sites = await ask(h + '/api/getCountrySites.php?iso=' + iso.toLowerCase() + '&style=detailled', iso, http)
-        if (sites.length) { say(iso + ': speichere …', 0.99); await put(iso, sites); return sites.length }
+        if (sites.length) { say(iso + ': speichere …', 0.99); await put(iso, sites); delete notes[iso]; return sites.length }
       } catch (e) { errs.push(h.replace(/^https:\/\/(www\.)?/, '') + ': ' + e.message) }
     }
-    try {
-      const os = await loadOsm(iso, http, say, stop)
-      say(iso + ': speichere …', 0.99); await put(iso, os); return os.length
-    } catch (e) { if (/abgebrochen/.test(e.message)) throw e; errs.push(e.message) }
     const bx = BOX[iso]
-    if (!bx) throw new Error(errs.join(' | ') || 'keine Antwort')
+    const viaOsm = async (why) => {
+      const os = await loadOsm(iso, http, say, stop)
+      notes[iso] = 'ParaglidingEarth nicht nutzbar (' + why + ') – Plätze aus OpenStreetMap'
+      say(iso + ': speichere …', 0.99); await put(iso, os); return os.length
+    }
+    if (!bx) { try { return await viaOsm(errs.join(' | ')) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; throw new Error(errs.concat([e.message]).join(' | ') || 'keine Antwort') } }
     // Kacheln von 2° Breite und 3° Länge
     const tiles = []
     for (let la = bx[0]; la < bx[1]; la += 1) for (let lo = bx[2]; lo < bx[3]; lo += 1.5) tiles.push([la, Math.min(la + 1, bx[1]), lo, Math.min(lo + 1.5, bx[3])])
@@ -198,7 +200,11 @@
       if (got) for (const x of got) all2.set(x.t + x.n + x.la.toFixed(4) + x.lo.toFixed(4), x); else fail++
       await sleep(350)
     }
-    if (!all2.size) throw new Error((errs.concat(['Kacheln: ' + lastWhy]).join(' | ')) || 'keine Antwort')
+    if (!all2.size) {
+      const why = errs.concat(['Kacheln: ' + lastWhy]).join(' | ')
+      try { return await viaOsm(why) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; throw new Error(why + ' | ' + e.message) }
+    }
+    delete notes[iso]
     say(iso + ': speichere …', 0.99)
     await put(iso, [...all2.values()])
     if (fail) throw new Error(all2.size + ' Plätze geladen, aber ' + fail + ' von ' + tiles.length + ' Kacheln fehlten (' + lastWhy + ') – später „Aktualisieren“')
@@ -215,6 +221,6 @@
     }
     return best
   }
-  root.FBSites = { COUNTRIES, parse, parseGeo, parseOsm, init, load, remove, nearest, dist, all: () => all, meta: () => meta, count: () => all.length }
+  root.FBSites = { notes, COUNTRIES, parse, parseGeo, parseOsm, init, load, remove, nearest, dist, all: () => all, meta: () => meta, count: () => all.length }
   if (typeof module !== 'undefined') module.exports = root.FBSites
 })(typeof window !== 'undefined' ? window : globalThis)
