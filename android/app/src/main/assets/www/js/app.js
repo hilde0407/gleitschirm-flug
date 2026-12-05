@@ -557,6 +557,7 @@
     row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
     row('⛰', 'Platzdatenbank', (window.FBSites && FBSites.count() ? FBSites.count() + ' Plätze' : 'Start- und Landeplätze laden'), () => { tab = 'sitedb'; render() })
     row('✔', 'Vorflug-Check', 'Checkliste vor dem Start', () => openCheck())
+    row('⚠', 'Lufträume', airSub(), openAir)
     row('👤', 'Pilot', pilotSub(), () => { tab = 'pilot'; render() })
     row('🛠', 'Ausrüstung und Wartung', gearSub(), () => { tab = 'gear'; render() })
     row('✎', 'Flug von Hand eintragen', 'ohne GPS, z. B. ältere Flüge', manualFlight)
@@ -565,6 +566,45 @@
     row('⇩', 'Flüge importieren', 'IGC, GPX, ZIP oder Sicherung', pick)
     row('☁', 'Meine Touren und Sicherung', 'abgleichen, sichern, einlesen', () => openMT())
     v.appendChild(el('<p class="dim" style="margin-top:22px;font-size:13px">Alle Flüge und Orte bleiben auf deinem Handy. Das Internet braucht die App nur für Karten, Gelände und – wenn du es startest – Meine Touren.</p>'))
+  }
+
+  // ---------- Lufträume (OpenAIP) ----------
+  const airSub = () => { try { const st = FBAir.status(); return st.n ? st.n + ' Lufträume geladen' : FBAir.getKey() ? 'Daten laden' : 'Schlüssel eintragen' } catch (e) { return '' } }
+  function openAir() {
+    const m = el('<div class="modal"><div class="card"><b>Lufträume (OpenAIP)</b>' +
+      '<div class="dim" style="font-size:13px;margin:6px 0">Die Daten kommen von openaip.net und brauchen einen kostenlosen Schlüssel: dort registrieren, anmelden, im Konto unter „API Clients“ einen Schlüssel erzeugen und hier eintragen.</div>' +
+      '<label>OpenAIP-Schlüssel</label><input id="akey" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="(32 Zeichen)">' +
+      '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="aksv">Schlüssel speichern</button></div>' +
+      '<div id="ast" class="dim" style="margin:10px 0;font-size:13px"></div>' +
+      '<label>Länder laden</label><div class="chips" id="ac"></div>' +
+      '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="apos">Rund um meinen Standort laden</button></div>' +
+      '<div id="aprog" class="dim" style="margin-top:8px;font-size:13px"></div>' +
+      '<div class="dim" style="font-size:12px;margin-top:10px">Daten: OpenAIP, CC BY-NC 4.0, ohne Gewähr. Die Warnung ersetzt keine Flugvorbereitung und kein Luftraumgerät: Grenzen können veraltet oder ungenau sein, Höhen beruhen auf GPS (bei „AGL“-Grenzen auf der Höhe des ersten Aufzeichnungspunkts).</div>' +
+      '<div class="row sp" style="margin-top:12px"><button class="btn ghost" id="adel" style="color:#ff5a5f">Daten löschen</button><button class="btn" id="aok">Fertig</button></div></div></div>')
+    document.body.appendChild(m)
+    $('#akey', m).value = FBAir.getKey()
+    const stat = () => { const st = FBAir.status(), k = Object.keys(st.keys).map((x) => x.startsWith('c:') ? x.slice(2) : x.startsWith('t:') ? 'Kachel' : x); $('#ast', m).textContent = st.n ? st.n + ' Lufträume gespeichert (' + [...new Set(k)].join(', ') + ').' : 'Noch keine Lufträume gespeichert.'; $('#aprog', m).textContent = '' }
+    stat()
+    const ch = $('#ac', m)
+    for (const [iso, nm] of FBAir.COUNTRIES) { const b = el('<button class="chip">' + nm + (FBAir.status().keys['c:' + iso] ? ' ✓' : '') + '</button>'); b.onclick = () => run(iso, b, nm); ch.appendChild(b) }
+    let busy = false
+    const run = async (iso, b, nm) => {
+      if (busy) return; if (!FBAir.getKey()) { toast('Erst den Schlüssel eintragen'); return }
+      busy = true
+      try { const n = await FBAir.loadCountry(http, iso, (p, t) => ($('#aprog', m).textContent = nm + ': Seite ' + p + ' von ' + t + ' …')); toast(n + ' Lufträume geladen'); b.textContent = nm + ' ✓' } catch (e) { $('#aprog', m).textContent = 'Fehler: ' + e.message; busy = false; return }
+      busy = false; stat()
+    }
+    $('#aksv', m).onclick = () => { FBAir.setKey($('#akey', m).value); toast(FBAir.getKey() ? 'Schlüssel gespeichert' : 'Schlüssel entfernt') }
+    $('#apos', m).onclick = async () => {
+      if (busy) return; FBAir.setKey($('#akey', m).value); if (!FBAir.getKey()) { toast('Erst den Schlüssel eintragen'); return }
+      const h = SET().home, pos = myPos ? [myPos.la, myPos.lo] : h ? [h.lat, h.lon] : null
+      if (!pos) { toast('Kein Standort bekannt – in der Platzdatenbank „Standort“ tippen oder ein Land laden'); return }
+      busy = true
+      try { const n = await FBAir.ensureAround(http, pos[0], pos[1], (p, t) => ($('#aprog', m).textContent = 'Seite ' + p + ' von ' + t + ' …')); toast(n + ' Lufträume geladen') } catch (e) { $('#aprog', m).textContent = 'Fehler: ' + e.message; busy = false; return }
+      busy = false; stat()
+    }
+    $('#adel', m).onclick = async () => { if (!(await ask('Alle gespeicherten Lufträume löschen?', 'Löschen', true))) return; await FBAir.clear(); await FBAir.init(); stat() }
+    $('#aok', m).onclick = () => { m.remove(); render() }
   }
 
   function viewStart(v) {
@@ -797,7 +837,7 @@
     try {
       const get1 = async (la, lo, plain) => { const r = await http({ url: FBWeather.url(la, lo, plain), method: 'GET', headers: { Accept: 'application/json' } }); if (r.status !== 200) throw new Error('Wetterdienst: HTTP ' + r.status); return JSON.parse(r.body) }
       const usable = (j) => j && j.hourly && j.hourly.wind_speed_10m && j.hourly.wind_speed_10m.some((x) => x != null)
-      const get = async (la, lo) => { if (FBWeather.inD2(la, lo)) { try { const j = await get1(la, lo, false); if (usable(j)) return j } catch (e) { /* dann Standardmodell */ } } return get1(la, lo, true) }
+      const get = async (la, lo) => { if (FBWeather.inD2(la, lo)) { try { const j = await get1(la, lo, false); if (usable(j)) { j._d2 = true; return j } } catch (e) { /* dann Standardmodell */ } } return get1(la, lo, true) }
       let landing = null, ldata = null
       if (site.t === 'T') {
         let bd = 8000
@@ -811,7 +851,7 @@
       for (const r of A.rows) {
         h += '<tr><td><b>' + r.hour + '</b></td><td style="white-space:nowrap">' + FBWeather.sky(r.cloud, r.rain) + ' ' + Math.round(r.temp) + '°' + (r.rain > 0.2 ? '<br><small>' + num(r.rain, 1) + ' mm</small>' : '') + '</td><td>' + dot(r.start) + Math.round(r.w) + '/' + Math.round(r.g) + ' ' + FBWeather.dirTxt(r.dir) + '</td><td>' + dot(r.flight) + Math.round(r.ws) + ' km/h' + (r.blh != null ? ' · ' + Math.round(r.blh / 100) * 100 + ' m' : '') + '</td><td>' + dot(r.land) + Math.round(r.lw) + '/' + Math.round(r.lg) + '</td></tr>'
       }
-      h += '</table><div class="dim" style="font-size:11px;margin-top:6px">Start: Bodenwind/Böen km/h und Richtung · Flug: Wind in etwa 400 m über dem Start, Grenzschichthöhe als Thermik-Anhalt · Landung: ' + (landing ? 'Wind am Landeplatz „' + esc(landing.n) + '“' : 'Wind am Platz') + '. Prognosen sind unsicher; Höhenwind, Thermik und Lage vor Ort immer selbst prüfen.</div>'
+      h += '</table><div class="dim" style="font-size:11px;margin-top:6px">Start: Bodenwind/Böen km/h und Richtung · Flug: Wind in etwa 400 m über dem Start, Grenzschichthöhe als Thermik-Anhalt · Landung: ' + (landing ? 'Wind am Landeplatz „' + esc(landing.n) + '“' : 'Wind am Platz') + '. Modell: ' + (data._d2 ? 'ICON-D2 (Deutscher Wetterdienst, 2-km-Raster, stündlich aktualisiert)' : 'Standardmodell von Open-Meteo (gröber, ca. 10 km)') + '. Prognosen sind unsicher; Höhenwind, Thermik und Lage vor Ort immer selbst prüfen.</div>'
       box.innerHTML = h
     } catch (e) { box.innerHTML = '<div class="dim">Prognose nicht verfügbar: ' + esc(e.message) + '</div>' }
   }
@@ -1087,6 +1127,7 @@
     const { fixes, a } = cur, s = a.summary
     const cv = el('<canvas class="map"></canvas>'); body.appendChild(cv)
     const m = new TileMap(cv, (ctx, map) => {
+      if (cur.air) FBAir.draw(ctx, map, FBAir.inBounds(map.bounds()))
       ctx.lineWidth = 3; ctx.lineCap = 'round'
       let p0 = map.project(fixes[s.takeoffIdx].lat, fixes[s.takeoffIdx].lon)
       for (let i = s.takeoffIdx + 1; i <= s.landingIdx; i++) { const p = map.project(fixes[i].lat, fixes[i].lon); ctx.strokeStyle = vcol(a.vario[i]); ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); p0 = p }
@@ -1098,7 +1139,8 @@
     const zb = el('<div class="row" style="margin-top:8px"></div>'); const p = el('<button class="btn ghost sm">＋</button>'), q = el('<button class="btn ghost sm">－</button>')
     p.onclick = () => m.zoom(1); q.onclick = () => m.zoom(-1); const sb = el('<button class="btn ghost sm">' + (m.getStyle() === 'sat' ? 'Karte' : 'Satellit') + '</button>'); sb.onclick = () => { m.setStyle(m.getStyle() === 'sat' ? 'map' : 'sat'); sb.textContent = m.getStyle() === 'sat' ? 'Karte' : 'Satellit' }
     const xb = el('<button class="btn ghost sm">' + (cur.xc ? 'Strecke aus' : 'Strecke') + '</button>'); xb.onclick = () => { cur.xc = !cur.xc; xb.textContent = cur.xc ? 'Strecke aus' : 'Strecke'; m.draw() }
-    zb.append(p, q, sb, xb, el('<span class="dim" style="font-size:12px">grün = Steigen, rot = starkes Sinken, gelb = Thermik</span>')); body.appendChild(zb)
+    const ab = el('<button class="btn ghost sm">' + (cur.air ? 'Luftraum aus' : 'Luftraum') + '</button>'); ab.onclick = () => { if (!FBAir.status().n) { toast('Keine Lufträume geladen – unter ⚙ Lufträume'); return } cur.air = !cur.air; ab.textContent = cur.air ? 'Luftraum aus' : 'Luftraum'; m.draw() }
+    zb.append(p, q, sb, xb, ab, el('<span class="dim" style="font-size:12px">grün = Steigen, rot = starkes Sinken, gelb = Thermik</span>')); body.appendChild(zb)
     requestAnimationFrame(() => m.fit(fixes.slice(s.takeoffIdx, s.landingIdx + 1).filter((_, i) => i % 5 === 0).map((f) => [f.lat, f.lon]), 50))
   }
 
@@ -1267,7 +1309,9 @@
         const gps = st.age < 0 ? 'Suche GPS …' : st.age > 5000 ? 'GPS-Signal verloren' : 'GPS ±' + Math.round(st.acc) + ' m'
         const html = big(fmtT(Date.now() - st.start), '', 'Aufzeichnungszeit') + '<div class="rgrid">' + big(Math.round(st.alt), ' m', 'Höhe (GPS)') + big((st.vario >= 0 ? '+' : '') + st.vario.toFixed(1), ' m/s', 'Steigen') + big(Math.round(st.speed * 3.6), ' km/h', 'Geschwindigkeit') + big(st.n, '', 'Punkte') + '</div><div class="dim" style="text-align:center;margin:6px 0">' + gps + '</div>'
         if (lastOn !== true) { b.innerHTML = '<div id="rlive"></div><button class="btn rstop" id="rst">■ Aufzeichnung beenden und speichern</button><div class="dim" style="margin-top:12px;font-size:13px">Die Aufzeichnung läuft auch bei gesperrtem Bildschirm weiter. Du kannst dieses Fenster schließen und die App verlassen.</div>'; $('#rst', b).onclick = async () => { if (await ask('Aufzeichnung beenden und als Flug speichern?', 'Beenden und speichern', false)) finish() } }
-        $('#rlive', b).innerHTML = html
+        $('#rlive', b).innerHTML = html + airBanner(st)
+        const am = $('#rairm', b); if (am) am.onclick = () => { try { Android.airMute() } catch (e) { /* egal */ } paint() }
+        airPush(st)
       } else if (lastOn !== false || lastN !== st.file) {
         const left = st.file > 100
         b.innerHTML = (left ? '<div class="card"><b>Gespeicherte Aufzeichnung gefunden</b><div class="dim">Die letzte Aufzeichnung wurde noch nicht als Flug gespeichert.</div><div class="row" style="margin-top:8px"><button class="btn" id="rsv">Als Flug speichern</button><button class="btn ghost" id="rdi">Verwerfen</button></div></div>' : '') +
@@ -1280,6 +1324,24 @@
       try { liveMap(st) } catch (e) { /* egal */ }
     }
     window.recDenied = () => { lastOn = null; paint() }
+    // Luftraum: Daten an den Dienst geben, Hinweis anzeigen
+    let airAt = null, airLoading = false
+    const airPush = (st) => {
+      if (!st.lat || st.age < 0 || st.age > 8000) return
+      const need = !airAt || Date.now() - airAt.t > 300000 || Math.abs(st.lat - airAt.la) > 0.3 || Math.abs(st.lon - airAt.lo) > 0.4
+      if (!need) return
+      airAt = { t: Date.now(), la: st.lat, lo: st.lon }
+      try { Android.airSet(FBAir.forNative(st.lat, st.lon)) } catch (e) { /* egal */ }
+      if (FBAir.getKey() && !airLoading) { airLoading = true; FBAir.ensureAround(http, st.lat, st.lon).then((n) => { if (n) { try { Android.airSet(FBAir.forNative(st.lat, st.lon)) } catch (e) { /* egal */ } } }).catch(() => 0).then(() => (airLoading = false)) }
+    }
+    const airBanner = (st) => {
+      if (!RO.airOn) return ''
+      if (st.airLvl > 0 && st.air) {
+        const q = String(st.air).split('|'), red = st.airLvl === 2
+        return '<div style="margin:8px 0;padding:10px 12px;border-radius:10px;background:' + (red ? '#b3202b' : '#8a6200') + ';color:#fff"><b>' + (red ? '⚠ Luftraum: ' : '⚠ Luftraum nah: ') + esc(q[0] || '') + '</b><div style="font-size:13px">' + esc((q[1] || '') + ' – ' + (q[2] || '')) + ' · ' + esc(q[3] || '') + '</div><button class="btn ghost sm" id="rairm" style="margin-top:6px">Ton stumm</button></div>'
+      }
+      return '<div class="dim" style="text-align:center;font-size:12px">' + (st.airN > 0 ? 'Luftraumwarnung aktiv · ' + st.airN + ' Lufträume in der Nähe' : FBAir.status().n ? 'Luftraumwarnung: keine Lufträume in der Nähe' : 'Luftraumwarnung: keine Daten – unter ⚙ Lufträume laden') + '</div>'
+    }
     // Live-Karte: Spur und Position, solange aufgezeichnet wird
     const lm = el('<div class="card" id="rmapc" hidden style="margin:0 14px 10px"><canvas class="map" style="height:260px"></canvas><div class="row" style="margin-top:8px"><button class="btn ghost sm" id="rmf">Folgen: an</button><button class="btn ghost sm" id="rmz">＋</button><button class="btn ghost sm" id="rmy">－</button></div></div>')
     d.appendChild(lm)
@@ -1287,6 +1349,7 @@
     const mk = () => {
       if (tmap) return
       tmap = new TileMap($('canvas', lm), (ctx, map) => {
+        try { FBAir.draw(ctx, map, FBAir.inBounds(map.bounds())) } catch (e) { /* egal */ }
         if (trail.length > 1) { ctx.strokeStyle = '#ffb703'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath(); trail.forEach((p, i) => { const q = map.project(p[0], p[1]); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]) }); ctx.stroke() }
         if (lastPt) { const q = map.project(lastPt[0], lastPt[1]); ctx.fillStyle = '#3da9fc'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(q[0], q[1], 8, 0, 7); ctx.fill(); ctx.stroke() }
       })
@@ -1301,7 +1364,7 @@
       if (st.age < 5000 && st.lat) { lastPt = [st.lat, st.lon]; const l = trail[trail.length - 1]; if (!l || Math.abs(l[0] - st.lat) + Math.abs(l[1] - st.lon) > 0.00004) trail.push(lastPt); if (follow) tmap.setView(st.lat, st.lon) ; else tmap.draw() }
     }
     // Töne und Höhenwarnung (bleibt beim Neuzeichnen der Aufzeichnungsansicht stehen)
-    const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
+    const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true, airOn: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
     const pushOpts = () => { try { localStorage.setItem('fb_rec', JSON.stringify(RO)) } catch (e) { /* egal */ } try { window.Android && Android.recOpts && Android.recOpts(JSON.stringify(RO)) } catch (e) { /* egal */ } }
     const so = el('<div class="card" id="rset"><b>Töne und Warnungen</b>' +
       '<label class="row sp" style="margin-top:10px"><span>Vario-Töne</span><input type="checkbox" id="osnd"></label>' +
@@ -1311,19 +1374,20 @@
       '<label style="margin-top:8px">Höhenwarnung: Obergrenze (m MSL, 0 = aus)</label><input type="number" id="oce" inputmode="numeric" min="0" step="50">' +
       '<label style="margin-top:8px">Höhenwarnung: Untergrenze (m MSL, 0 = aus)</label><input type="number" id="ofl" inputmode="numeric" min="0" step="50">' +
       '<label class="row sp" style="margin-top:10px"><span>Vibration bei Höhenwarnung</span><input type="checkbox" id="ovi"></label>' +
+      '<label class="row sp" style="margin-top:10px"><span>Luftraumwarnung</span><input type="checkbox" id="oair"></label>' +
       '<div class="row" style="margin-top:10px;gap:8px"><button class="btn ghost sm" id="otu">▲ Steigen testen</button><button class="btn ghost sm" id="otd">▼ Sinken testen</button></div>' +
       '<div class="dim" style="font-size:13px;margin-top:10px" id="obaro"></div>' +
-      '<div class="dim" style="font-size:12px;margin-top:6px">Die Höhenwarnung nutzt die GPS-Höhe. Eine Luftraumwarnung gibt es nicht – dafür fehlen Luftraumdaten.</div></div>')
+      '<div class="dim" style="font-size:12px;margin-top:6px">Die Höhen- und Luftraumwarnung nutzen die GPS-Höhe. Luftraumdaten (OpenAIP) lädst du unter ⚙ Lufträume; ohne Gewähr, kein Ersatz für Flugvorbereitung.</div></div>')
     d.appendChild(so)
     const sync = () => {
       $('#osnd', so).checked = RO.snd; $('#ovol', so).value = RO.vol; $('#ocl', so).value = RO.climb; $('#osk', so).value = RO.sink
-      $('#oce', so).value = RO.ceil || ''; $('#ofl', so).value = RO.floor || ''; $('#ovi', so).checked = RO.vibe
+      $('#oce', so).value = RO.ceil || ''; $('#ofl', so).value = RO.floor || ''; $('#ovi', so).checked = RO.vibe; $('#oair', so).checked = RO.airOn
       $('#ovolv', so).textContent = RO.vol + ' %'; $('#oclv', so).textContent = '+' + (+RO.climb).toFixed(1) + ' m/s'; $('#oskv', so).textContent = (+RO.sink).toFixed(1) + ' m/s'
     }
     sync(); pushOpts()
     const bind = (id, key, conv) => { $(id, so).oninput = (e) => { RO[key] = conv(e.target); sync(); pushOpts() } }
     bind('#osnd', 'snd', (t) => t.checked); bind('#ovol', 'vol', (t) => +t.value); bind('#ocl', 'climb', (t) => +t.value); bind('#osk', 'sink', (t) => +t.value)
-    bind('#oce', 'ceil', (t) => +t.value || 0); bind('#ofl', 'floor', (t) => +t.value || 0); bind('#ovi', 'vibe', (t) => t.checked)
+    bind('#oce', 'ceil', (t) => +t.value || 0); bind('#ofl', 'floor', (t) => +t.value || 0); bind('#ovi', 'vibe', (t) => t.checked); bind('#oair', 'airOn', (t) => t.checked)
     $('#otu', so).onclick = () => { try { Android.recTest(3) } catch (e) { /* egal */ } }
     $('#otd', so).onclick = () => { try { Android.recTest(-3.5) } catch (e) { /* egal */ } }
     try { const s0 = recSt(); $('#obaro', so).textContent = s0.baro ? 'Luftdrucksensor gefunden – das Vario misst damit genauer als per GPS.' : 'Kein Luftdrucksensor gefunden – das Vario wird aus der GPS-Höhe berechnet (träger).' } catch (e) { /* egal */ }
@@ -1376,6 +1440,10 @@
       x += '</div>'
       body.appendChild(el(x))
       body.appendChild(el('<div class="card"><b>Windschätzung</b>' + (wd ? '<div class="big" style="margin-top:4px">' + FBXC.dirTxt(wd.from) + ' · ' + Math.round(wd.kmh) + ' km/h</div><div class="dim" style="font-size:13px">Wind aus ' + Math.round(wd.from) + '° im Mittel der Thermikkreise (' + wd.n + ' Thermik' + (wd.n > 1 ? 'en' : '') + '). Grobe Schätzung aus dem Versatz der Kreise.</div>' : '<div class="dim">Keine Thermikkreise mit genug Drehungen – keine Schätzung möglich.</div>') + '</div>'))
+      if (FBAir.status().n) {
+        let ar = []; try { ar = FBAir.scan(FBAir.inBox(s.takeoffLat, s.takeoffLon, 1.5), fixes, s.takeoffAlt, s.takeoffIdx, s.landingIdx) } catch (e) { /* egal */ }
+        body.appendChild(el('<div class="card"><b>Luftraum-Prüfung</b>' + (ar.length ? '<table><tr><th>Luftraum</th><th>Uhr</th><th>Dauer</th></tr>' + ar.map((o) => '<tr><td>' + esc(FBAir.desc(o.s)) + '</td><td>' + fmtTime(o.t0) + '</td><td>' + fmtDur((o.t1 - o.t0) / 1000) + '</td></tr>').join('') + '</table><div class="dim" style="font-size:12px;margin-top:6px">Flugweg lag in diesen Lufträumen (GPS-Höhe, Grenzen „AGL“ ab Starthöhe gerechnet). Hinweis ohne Gewähr.</div>' : '<div class="dim">Keine Durchflüge in den geladenen Lufträumen gefunden (ohne Gewähr – nur geladene Regionen werden geprüft).</div>') + '</div>'))
+      }
       const cb = el('<button class="btn ghost" style="width:100%;margin:6px 0">Mit anderem Flug vergleichen …</button>'); cb.onclick = () => pickCompare(); body.appendChild(cb)
     }
     if (!s.detectedTakeoff) body.appendChild(el('<div class="card dim">Hinweis: Start/Landung konnten nicht sicher erkannt werden; es wird der ganze Track ausgewertet.</div>'))
@@ -1443,5 +1511,5 @@
 
   // ---------- Start ----------
   document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { if (b.dataset.tab === 'rec') { if (window.Android && Android.recStart) openRec(); else toast('Aufzeichnen geht nur in der Android-App'); return } tab = b.dataset.tab; render() }))
-  open().then(loadAll).then(() => (window.FBSites ? FBSites.init() : 0)).then(() => { render(); gearRemind(); syncMT(true) }).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
+  open().then(loadAll).then(() => (window.FBSites ? FBSites.init() : 0)).then(() => (window.FBAir ? FBAir.init().catch(() => 0) : 0)).then(() => { render(); gearRemind(); syncMT(true) }).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
 })()

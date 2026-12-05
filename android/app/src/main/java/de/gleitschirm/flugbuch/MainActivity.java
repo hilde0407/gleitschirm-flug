@@ -418,11 +418,35 @@ public class MainActivity extends Activity {
                 if (o.has("ceil")) e.putFloat("ceil", (float) o.getDouble("ceil"));
                 if (o.has("floor")) e.putFloat("floor", (float) o.getDouble("floor"));
                 if (o.has("vibe")) e.putBoolean("vibe", o.getBoolean("vibe"));
+                if (o.has("airOn")) e.putBoolean("airOn", o.getBoolean("airOn"));
                 e.apply();
                 RecorderService.ctx = getApplicationContext();
                 RecorderService.applyOpts(RecorderService.sound);
             } catch (Exception ignored) { }
         }
+
+        /** Lufträume der Umgebung für die Warnung: JSON-Liste [{n, sev, lo:[m,agl], hi:[m,agl], b:[lat0,lon0,lat1,lon1], r:[lat,lon,...]}] */
+        @JavascriptInterface
+        public int airSet(String json) {
+            try {
+                org.json.JSONArray a = new org.json.JSONArray(json);
+                AirCheck.Space[] out = new AirCheck.Space[a.length()];
+                for (int i = 0; i < out.length; i++) {
+                    JSONObject o = a.getJSONObject(i); AirCheck.Space s = new AirCheck.Space();
+                    s.name = o.getString("n"); s.sev = o.getInt("sev");
+                    org.json.JSONArray lo = o.getJSONArray("lo"), hi = o.getJSONArray("hi"), b = o.getJSONArray("b"), r = o.getJSONArray("r");
+                    s.loM = lo.getDouble(0); s.loAgl = lo.getInt(1) == 1; s.hiM = hi.getDouble(0); s.hiAgl = hi.getInt(1) == 1;
+                    s.minLat = b.getDouble(0); s.minLon = b.getDouble(1); s.maxLat = b.getDouble(2); s.maxLon = b.getDouble(3);
+                    s.r = new double[r.length()]; for (int k = 0; k < s.r.length; k++) s.r[k] = r.getDouble(k);
+                    out[i] = s;
+                }
+                RecorderService.air = out; return out.length;
+            } catch (Exception e) { return -1; }
+        }
+
+        /** Luftraumwarnung für den aktuellen Luftraum stummschalten (bis ein anderer kommt) */
+        @JavascriptInterface
+        public void airMute() { RecorderService.airMuted = RecorderService.airTxt.split("\\|")[0]; }
 
         /** Tonprobe: simuliert ein paar Sekunden Steigen (v>0) oder Sinken (v<0). Läuft nur während einer Aufzeichnung; sonst kurz ein eigener Ton. */
         @JavascriptInterface
@@ -445,6 +469,7 @@ public class MainActivity extends Activity {
                 o.put("alt", RecorderService.alt); o.put("speed", RecorderService.speed);
                 o.put("vario", RecorderService.vario); o.put("acc", RecorderService.acc);
                 o.put("baro", RecorderService.hasBaro); o.put("alarm", RecorderService.alarmState);
+                o.put("airLvl", RecorderService.airLvl); o.put("air", RecorderService.airTxt); o.put("airD", RecorderService.airDist); o.put("airN", RecorderService.air == null ? 0 : RecorderService.air.length);
                 o.put("age", RecorderService.lastFixMs == 0 ? -1 : System.currentTimeMillis() - RecorderService.lastFixMs);
                 o.put("file", RecorderService.file(MainActivity.this).length());
                 return o.toString();

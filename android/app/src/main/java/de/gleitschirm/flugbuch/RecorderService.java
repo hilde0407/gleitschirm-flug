@@ -39,6 +39,10 @@ public class RecorderService extends Service implements LocationListener, Sensor
     static volatile double baroAlt = Double.NaN;   // Höhe aus dem Luftdruck (relativ zur Normalatmosphäre)
     static volatile boolean hasBaro = false;
     static volatile int alarmState = 0;
+    static volatile AirCheck.Space[] air = null;           // Lufträume der Umgebung (von der App geliefert)
+    static volatile int airLvl = 0; static volatile String airTxt = ""; static volatile double airDist = 0;
+    static volatile String airMuted = "";                   // für diesen Luftraum Ton aus, bis ein anderer kommt
+    private double groundRef = Double.NaN; private long lastAir = 0;
     static volatile long testUntil = 0; static volatile double testVal = 0;
     static VarioSound sound;
     private static final String CH = "rec";
@@ -137,6 +141,17 @@ public class RecorderService extends Service implements LocationListener, Sensor
         if (lastFixMs > 0 && now - lastFixMs < 10000) {
             if (ceil > 0 && a >= ceil) al = 1; else if (floor > 0 && a <= floor && a > 0) al = 2;
         }
+        // Luftraum (1 Hz): Geländehöhe = GPS-Höhe des ersten Punkts der Aufzeichnung
+        if (now - lastAir >= 1000) {
+            lastAir = now;
+            if (Double.isNaN(groundRef) && lastFixMs > 0) groundRef = alt;
+            if (air != null && lastFixMs > 0 && now - lastFixMs < 10000 && p.getBoolean("airOn", true)) {
+                AirCheck.Result r = AirCheck.check(air, lat, lon, alt, Double.isNaN(groundRef) ? alt : groundRef);
+                airLvl = r.lvl; airDist = r.dist; airTxt = r.s == null ? "" : r.s.name + "|" + (r.s.loAgl ? (r.s.loM == 0 ? "GND" : Math.round(r.s.loM) + " m AGL") : Math.round(r.s.loM) + " m") + "|" + (r.s.hiAgl ? Math.round(r.s.hiM) + " m AGL" : Math.round(r.s.hiM) + " m") + "|" + r.why;
+            } else { airLvl = 0; airTxt = ""; }
+        }
+        if (airLvl > 0 && !airMuted.equals(airTxt.split("\\|")[0])) { al = airLvl == 2 ? 3 : (al == 0 ? 4 : al); }
+        if (airLvl == 0) airMuted = "";
         if (al != alarmState) {
             alarmState = al; sd.alarm = al;
             if (al != 0 && p.getBoolean("vibe", true)) { try { ((Vibrator) getSystemService(VIBRATOR_SERVICE)).vibrate(new long[]{0, 400, 200, 400, 200, 400}, -1); } catch (Exception ignored) { } }
@@ -166,7 +181,7 @@ public class RecorderService extends Service implements LocationListener, Sensor
 
     @Override
     public void onDestroy() {
-        running = false; alarmState = 0;
+        running = false; alarmState = 0; airLvl = 0; airTxt = ""; airMuted = "";
         if (sound != null) { sound.stop(); sound = null; }
         try { if (sm != null) sm.unregisterListener(this); } catch (Exception ignored) { }
         try { if (lm != null) lm.removeUpdates(this); } catch (Exception ignored) { }

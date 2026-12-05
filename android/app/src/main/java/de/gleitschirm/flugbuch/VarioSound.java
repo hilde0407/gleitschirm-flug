@@ -41,11 +41,13 @@ public class VarioSound implements Runnable {
             for (int i = 0; i < N; i++) {
                 double s = 0, dt = 1.0 / RATE;
                 if (vol > 0) {
-                    if (al != 0) { // Höhenwarnung: schneller Zweiklang
+                    if (al != 0) { // Höhenwarnung: schneller Zweiklang; 3 = Luftraum erreicht (Sirene), 4 = Luftraum nah (Pieptakt)
                         double f = ((int) (toneT * 6) % 2 == 0) ? 1000 : 1400;
                         if (al == 2) f = ((int) (toneT * 4) % 2 == 0) ? 300 : 450;
+                        if (al == 3) f = ((int) (toneT * 3) % 2 == 0) ? 650 : 1150;
+                        if (al == 4) f = ((int) (toneT * 4) % 4 == 0) ? 880 : 0;
                         phase += 2 * Math.PI * f * dt;
-                        s = Math.sin(phase) * 0.9;
+                        s = f > 0 ? Math.sin(phase) * 0.9 : 0;
                     } else if (v <= sinkAlarm) { // Sinkalarm: tiefer, pulsierender Ton
                         lfo += 2 * Math.PI * 8 * dt;
                         phase += 2 * Math.PI * (230 + 20 * Math.sin(lfo)) * dt;
