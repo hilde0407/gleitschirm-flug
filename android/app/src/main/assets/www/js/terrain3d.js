@@ -39,12 +39,12 @@
     let dead = false, ready = false, W = 0, H = 0, dpr = 1, grid = null, style = (hooks.style && TEX[hooks.style]) ? hooks.style : 'map'
     let yaw = 0.6, pitch = 0.55, dist = 1, zoom = 1, zex = 1.5, pos = sum.takeoffIdx, frac = 0, playing = false, timer = null, mode = 'orbit', lyaw = 0, lpit = -0.08
     let gl, prog, buf, idxBuf, nIdx, tex, uMVP, uTex, heights = null, gx0, gy0, gw, gh, gN, minZ = 1e9, maxZ = -1e9
-    let cx = 0, cy = 0, span = 1, baseR = 1000, midZ = 0
+    let cx = 0, cy = 0, span = 1, baseR = 1000, midZ = 0, maxTex = 2048, MAXG = 250, idxType = 0x1403
 
     // ---- Ausdehnung des Flugs ----
     let a = 90, b = -90, c = 180, d = -180
     for (let i = sum.takeoffIdx; i <= sum.landingIdx; i++) { a = Math.min(a, fixes[i].lat); b = Math.max(b, fixes[i].lat); c = Math.min(c, fixes[i].lon); d = Math.max(d, fixes[i].lon) }
-    const padLat = Math.max((b - a) * 0.35, 0.012), padLon = Math.max((d - c) * 0.35, 0.018)
+    const padLat = Math.max((b - a) * 0.2, 0.008), padLon = Math.max((d - c) * 0.2, 0.012)
     a -= padLat; b += padLat; c -= padLon; d += padLon
 
     function size() { dpr = Math.min(window.devicePixelRatio || 1, 2); const r = canvas.getBoundingClientRect(); W = r.width; H = r.height; for (const k of [canvas, overlay]) { k.width = Math.round(W * dpr); k.height = Math.round(H * dpr) } if (gl) gl.viewport(0, 0, canvas.width, canvas.height) }
@@ -52,20 +52,39 @@
     // Textur: Karte bzw. Satellitenbild eine Stufe feiner als das Höhenmodell, höchstens 6×6 Kacheln
     async function loadTex(st) {
       const { tx0, ty0, tw, th, zd } = grid
-      let zt = Math.min(zd + 1, 17)
-      while (zt > zd && (tw << (zt - zd)) * (th << (zt - zd)) > 36) zt--
+      // Je Seite höchstens 16 Kacheln (4096 px) und höchstens 144 Kacheln insgesamt, nicht mehr als die Grafikkarte erlaubt
+      const side = Math.max(2, Math.min(16, Math.floor(maxTex / 256)))
+      let zt = Math.min(zd + 4, 18)
+      while (zt > zd && ((tw << (zt - zd)) > side || (th << (zt - zd)) > side || (tw << (zt - zd)) * (th << (zt - zd)) > 144)) zt--
       const f = 2 ** (zt - zd), ttw = tw * f, tth = th * f
       const tc = document.createElement('canvas'); tc.width = ttw * 256; tc.height = tth * 256
       const tcx = tc.getContext('2d'); tcx.fillStyle = '#7a8f6a'; tcx.fillRect(0, 0, tc.width, tc.height)
       let texOk = true
       try { await Promise.all([...Array(ttw * tth)].map(async (_, k) => { const x = tx0 * f + k % ttw, y = ty0 * f + Math.floor(k / ttw); tcx.drawImage(await loadImg(TEX[st].url(zt, x, y)), (x - tx0 * f) * 256, (y - ty0 * f) * 256) })) } catch (e) { texOk = false }
+      if (texOk) { // auf Zweierpotenz skalieren, damit Mipmaps (scharf aus der Ferne, ohne Flimmern) möglich sind
+        const pot = (v) => Math.min(maxTex, 2 ** Math.ceil(Math.log2(v))), pw = pot(tc.width), ph = pot(tc.height)
+        const pc = document.createElement('canvas'); pc.width = pw; pc.height = ph
+        const px2 = pc.getContext('2d'); px2.imageSmoothingQuality = 'high'; px2.drawImage(tc, 0, 0, pw, ph)
+        return { tc: pc, texOk, pot: true }
+      }
       return { tc, texOk }
     }
     function upload(tc, texOk) {
       gl.bindTexture(gl.TEXTURE_2D, tex)
-      if (texOk) { try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tc) } catch (e) { texOk = false } }
+      if (texOk) {
+        try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tc) } catch (e) {
+          try { // zu wenig Speicher: halbe Auflösung versuchen
+            const hc = document.createElement('canvas'); hc.width = Math.max(256, tc.width >> 1); hc.height = Math.max(256, tc.height >> 1); hc.getContext('2d').drawImage(tc, 0, 0, hc.width, hc.height)
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hc)
+          } catch (e2) { texOk = false }
+        }
+      }
       if (!texOk) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([120, 140, 110, 255]))
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      let mip = false
+      if (texOk) { try { gl.generateMipmap(gl.TEXTURE_2D); mip = true } catch (e) { mip = false } }
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      const ani = gl.getExtension('EXT_texture_filter_anisotropic') || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic')
+      if (ani && texOk) gl.texParameterf(gl.TEXTURE_2D, ani.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(ani.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1))
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
       gl.useProgram(prog); gl.uniform1f(gl.getUniformLocation(prog, 'hasTex'), texOk ? 1 : 0)
       self.texOk = texOk
@@ -82,9 +101,15 @@
     self.getStyle = () => style
 
     async function build() {
+      gl = canvas.getContext('webgl', { antialias: true, alpha: true })
+      if (!gl) throw new Error('WebGL')
+      const u32 = !!gl.getExtension('OES_element_index_uint')
+      maxTex = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048)
+      MAXG = u32 ? 400 : 250 // Gitterpunkte je Seite (Uint16-Indizes erlauben nur 250)
+      idxType = u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT
       // DEM-Zoom: höchstens 4×4 Kacheln
-      let zd = 12
-      while (zd > 6 && (Math.floor(mx(d, zd)) - Math.floor(mx(c, zd)) + 1) * (Math.floor(my(a, zd)) - Math.floor(my(b, zd)) + 1) > 16) zd--
+      let zd = 14
+      while (zd > 6 && (Math.floor(mx(d, zd)) - Math.floor(mx(c, zd)) + 1) * (Math.floor(my(a, zd)) - Math.floor(my(b, zd)) + 1) > 25) zd--
       const tx0 = Math.floor(mx(c, zd)), tx1 = Math.floor(mx(d, zd)), ty0 = Math.floor(my(b, zd)), ty1 = Math.floor(my(a, zd))
       const tw = tx1 - tx0 + 1, th = ty1 - ty0 + 1
       const dem = document.createElement('canvas'); dem.width = tw * 256; dem.height = th * 256
@@ -92,7 +117,7 @@
       await Promise.all([...Array(tw * th)].map(async (_, k) => { const x = tx0 + k % tw, y = ty0 + Math.floor(k / tw); dc.drawImage(await loadImg(DEM(zd, x, y)), (x - tx0) * 256, (y - ty0) * 256) }))
       const px = dc.getImageData(0, 0, dem.width, dem.height).data
       // Gitter
-      const gnx = Math.min(250, tw * 256), gny = Math.min(250, th * 256)
+      const gnx = Math.min(MAXG, tw * 256), gny = Math.min(MAXG, th * 256)
       gN = [gnx, gny]; gw = tw; gh = th; gx0 = tx0; gy0 = ty0
       const hgt = new Float32Array(gnx * gny), verts = new Float32Array(gnx * gny * 5)
       const sample = (u, v) => { // u,v in 0..1 über das Kachelfeld
@@ -126,12 +151,10 @@
         const nn = norm([-hx, -hy, 1]); const o = (j * gnx + i) * 3; nrm[o] = nn[0]; nrm[o + 1] = nn[1]; nrm[o + 2] = nn[2]
       }
       // WebGL
-      gl = canvas.getContext('webgl', { antialias: true, alpha: true })
-      if (!gl) throw new Error('WebGL')
       const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o }
       prog = gl.createProgram()
       gl.attachShader(prog, sh(gl.VERTEX_SHADER, 'attribute vec3 p;attribute vec2 t;attribute vec3 n;uniform mat4 m;uniform float ze;uniform float z0;varying vec2 vt;varying vec3 vn;varying float vh;void main(){vt=t;vn=n;vh=p.z;gl_Position=m*vec4(p.xy,(p.z-z0)*ze,1.0);}'))
-      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec2 vt;varying vec3 vn;varying float vh;uniform sampler2D s;uniform float hasTex;uniform float zf0;uniform float zf1;void main(){vec3 L=normalize(vec3(-0.5,-0.6,0.7));float l=0.45+0.75*max(dot(normalize(vn),L),0.0);vec3 base=mix(mix(vec3(0.35,0.5,0.3),vec3(0.62,0.58,0.5),clamp((vh-zf0)/(zf1-zf0),0.0,1.0)),texture2D(s,vt).rgb,hasTex);gl_FragColor=vec4(base*l,1.0);}'))
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nvarying vec2 vt;varying vec3 vn;varying float vh;uniform sampler2D s;uniform float hasTex;uniform float zf0;uniform float zf1;void main(){vec3 L=normalize(vec3(-0.5,-0.6,0.7));float l=0.45+0.75*max(dot(normalize(vn),L),0.0);vec3 base=mix(mix(vec3(0.35,0.5,0.3),vec3(0.62,0.58,0.5),clamp((vh-zf0)/(zf1-zf0),0.0,1.0)),texture2D(s,vt).rgb,hasTex);gl_FragColor=vec4(base*l,1.0);}'))
       gl.linkProgram(prog)
       if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('Shader')
       gl.useProgram(prog)
@@ -142,7 +165,7 @@
       gl.enableVertexAttribArray(loc('p')); gl.vertexAttribPointer(loc('p'), 3, gl.FLOAT, false, 32, 0)
       gl.enableVertexAttribArray(loc('t')); gl.vertexAttribPointer(loc('t'), 2, gl.FLOAT, false, 32, 12)
       gl.enableVertexAttribArray(loc('n')); gl.vertexAttribPointer(loc('n'), 3, gl.FLOAT, false, 32, 20)
-      const idx = new Uint16Array((gnx - 1) * (gny - 1) * 6); let q = 0
+      const idx = idxType === 0x1405 ? new Uint32Array((gnx - 1) * (gny - 1) * 6) : new Uint16Array((gnx - 1) * (gny - 1) * 6); let q = 0
       for (let j = 0; j < gny - 1; j++) for (let i = 0; i < gnx - 1; i++) { const p0 = j * gnx + i, p1 = p0 + 1, p2 = p0 + gnx, p3 = p2 + 1; idx[q++] = p0; idx[q++] = p2; idx[q++] = p1; idx[q++] = p1; idx[q++] = p2; idx[q++] = p3 }
       idxBuf = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); nIdx = idx.length
       tex = gl.createTexture(); texOk = upload(tc, texOk)
@@ -211,7 +234,7 @@
       gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'm'), false, mvp)
       gl.uniform1f(gl.getUniformLocation(prog, 'ze'), zv); gl.uniform1f(gl.getUniformLocation(prog, 'z0'), minZ)
       gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf)
-      gl.drawElements(gl.TRIANGLES, nIdx, gl.UNSIGNED_SHORT, 0)
+      gl.drawElements(gl.TRIANGLES, nIdx, idxType, 0)
       // Überlagerung: Flugspur
       const o = overlay.getContext('2d'); o.setTransform(dpr, 0, 0, dpr, 0, 0); o.clearRect(0, 0, W, H)
       o.lineCap = 'round'; o.lineJoin = 'round'
