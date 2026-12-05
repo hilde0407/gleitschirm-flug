@@ -795,6 +795,9 @@
   }
   const vcol = (v) => (v >= 0.5 ? '#3ddc84' : v <= -2 ? '#ff5a5f' : '#ffffff')
 
+  const xcScore = () => { if (!cur.xcs) { const s = cur.a.summary; try { cur.xcs = FBXC.score(cur.fixes, s.takeoffIdx, s.landingIdx) } catch (e) { cur.xcs = [] } } return cur.xcs }
+  const xcBest = () => { const l = xcScore(); return l.length && l[0].km > 0.5 ? l[0] : null }
+
   function tabMap(body) {
     const { fixes, a } = cur, s = a.summary
     const cv = el('<canvas class="map"></canvas>'); body.appendChild(cv)
@@ -805,10 +808,12 @@
       a.thermals.forEach((t, i) => { const p = map.project(t.lat, t.lon); ctx.fillStyle = '#ffb703'; ctx.beginPath(); ctx.arc(p[0], p[1], 9, 0, 7); ctx.fill(); ctx.fillStyle = '#000'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(i + 1, p[0], p[1] + 4) })
       const dot = (la, lo, c, l) => { const p = map.project(la, lo); ctx.fillStyle = c; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p[0], p[1], 7, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(l, p[0], p[1] - 11) }
       dot(s.takeoffLat, s.takeoffLon, '#3ddc84', 'Start'); dot(s.landingLat, s.landingLon, '#ff5a5f', 'Landung')
+      if (cur.xc) { const b = xcBest(); if (b) { const P = b.pts.map((k) => map.project(fixes[k].lat, fixes[k].lon)); ctx.strokeStyle = '#3da9fc'; ctx.lineWidth = 3; ctx.setLineDash([10, 7]); ctx.beginPath(); P.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); if (b.closed) ctx.closePath(); ctx.stroke(); ctx.setLineDash([]); P.forEach((p) => { ctx.fillStyle = '#3da9fc'; ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fill() }) } }
     })
     const zb = el('<div class="row" style="margin-top:8px"></div>'); const p = el('<button class="btn ghost sm">＋</button>'), q = el('<button class="btn ghost sm">－</button>')
     p.onclick = () => m.zoom(1); q.onclick = () => m.zoom(-1); const sb = el('<button class="btn ghost sm">' + (m.getStyle() === 'sat' ? 'Karte' : 'Satellit') + '</button>'); sb.onclick = () => { m.setStyle(m.getStyle() === 'sat' ? 'map' : 'sat'); sb.textContent = m.getStyle() === 'sat' ? 'Karte' : 'Satellit' }
-    zb.append(p, q, sb, el('<span class="dim" style="font-size:12px">grün = Steigen, rot = starkes Sinken, gelb = Thermik</span>')); body.appendChild(zb)
+    const xb = el('<button class="btn ghost sm">' + (cur.xc ? 'Strecke aus' : 'Strecke') + '</button>'); xb.onclick = () => { cur.xc = !cur.xc; xb.textContent = cur.xc ? 'Strecke aus' : 'Strecke'; m.draw() }
+    zb.append(p, q, sb, xb, el('<span class="dim" style="font-size:12px">grün = Steigen, rot = starkes Sinken, gelb = Thermik</span>')); body.appendChild(zb)
     requestAnimationFrame(() => m.fit(fixes.slice(s.takeoffIdx, s.landingIdx + 1).filter((_, i) => i % 5 === 0).map((f) => [f.lat, f.lon]), 50))
   }
 
@@ -993,11 +998,54 @@
     paint(); recTimer = setInterval(paint, 1000)
   }
 
+  function pickCompare() {
+    const others = mem.filter((x) => x.id !== cur.r.id && x.fixes && x.fixes.length > 20).slice(0, 40)
+    if (!others.length) { toast('Kein anderer Flug zum Vergleichen vorhanden'); return }
+    const m = el('<div class="modal"><div class="card" style="max-height:80vh;overflow:auto"><b>Vergleichen mit …</b><div id="cpl"></div><button class="btn ghost" id="cpx" style="width:100%;margin-top:8px">Abbrechen</button></div></div>')
+    document.body.appendChild(m)
+    const l = $('#cpl', m)
+    others.forEach((o) => { const b = el('<button class="mrow" style="width:100%;text-align:left"><div><b>' + esc(o.site || 'Flug') + '</b><div class="dim" style="font-size:13px">' + fmtDate(o.summary.takeoffTimeMs) + ' · ' + fmtDur(o.summary.durationS) + '</div></div></button>'); b.onclick = () => { m.remove(); openCompare(o) }; l.appendChild(b) })
+    $('#cpx', m).onclick = () => m.remove()
+  }
+  function openCompare(o2) {
+    const A = { r: cur.r, fixes: cur.fixes, a: cur.a }, fb = toFixes(o2), B = { r: o2, fixes: fb, a: FBCore.analyze(fb) }
+    const d = el('<div id="cmpview" class="recv" style="z-index:8"><header id="top"><h1>Flugvergleich</h1><button class="btn ghost sm" id="cmx">Schließen</button></header><div class="recb"></div></div>')
+    document.body.appendChild(d); $('#cmx', d).onclick = () => d.remove()
+    const b = $('.recb', d), cv = el('<canvas class="map"></canvas>'); b.appendChild(cv)
+    const C = ['#ffb703', '#3da9fc']
+    const seg = (X) => X.fixes.slice(X.a.summary.takeoffIdx, X.a.summary.landingIdx + 1)
+    const m = new TileMap(cv, (ctx, map) => {
+      ;[A, B].forEach((X, k) => { ctx.strokeStyle = C[k]; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath(); seg(X).forEach((f, i) => { const p = map.project(f.lat, f.lon); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]) }); ctx.stroke() })
+    })
+    const pts = []; for (const X of [A, B]) seg(X).filter((_, i) => i % 5 === 0).forEach((f) => pts.push([f.lat, f.lon]))
+    requestAnimationFrame(() => m.fit(pts, 50))
+    const row = (l, f) => '<tr><td class="dim">' + l + '</td><td>' + f(A) + '</td><td>' + f(B) + '</td></tr>'
+    const S = (X) => X.a.summary, xb = (X) => { try { const t = FBXC.score(X.fixes, S(X).takeoffIdx, S(X).landingIdx); return t.length ? t[0].km : 0 } catch (e) { return 0 } }
+    const wd = (X) => { const w = FBXC.wind(X.fixes, X.a.thermals); return w ? FBXC.dirTxt(w.from) + ' ' + Math.round(w.kmh) + ' km/h' : '–' }
+    b.appendChild(el('<div class="row" style="margin:8px 0;gap:14px"><span style="color:' + C[0] + '">● ' + fmtDate(S(A).takeoffTimeMs) + '</span><span style="color:' + C[1] + '">● ' + fmtDate(S(B).takeoffTimeMs) + '</span></div>'))
+    b.appendChild(el('<div class="card"><table><tr><th></th><th style="color:' + C[0] + '">Flug 1</th><th style="color:' + C[1] + '">Flug 2</th></tr>' +
+      row('Platz', (X) => esc(X.r.site || '–')) + row('Dauer', (X) => fmtDur(S(X).durationS)) + row('Strecke', (X) => km(S(X).trackLengthM)) + row('Beste Strecke', (X) => num(xb(X), 1) + ' km') +
+      row('Max. Höhe', (X) => Math.round(S(X).maxAlt) + ' m') + row('Höhengewinn', (X) => Math.round(S(X).totalClimb) + ' m') + row('Bestes Steigen', (X) => '+' + num(S(X).maxClimb, 1) + ' m/s') + row('Stärkstes Sinken', (X) => num(S(X).maxSink, 1) + ' m/s') +
+      row('Thermiken', (X) => X.a.thermals.length) + row('Kreisanteil', (X) => num(S(X).circlingShare * 100, 0) + ' %') + row('Ø Geschwindigkeit', (X) => num(S(X).avgSpeedKmh, 0) + ' km/h') + row('Wind (Schätzung)', wd) + '</table></div>'))
+  }
+
   function tabInfo(body) {
     const { r, fixes, a } = cur, s = a.summary
     body.appendChild(el('<div class="card"><div class="big">' + fmtDate(s.takeoffTimeMs) + '</div><div class="dim">' + fmtTime(s.takeoffTimeMs) + ' – ' + fmtTime(s.landingTimeMs) + ' · ' + fmtDur(s.durationS) + '</div></div>'))
     body.appendChild(el('<div class="grid">' + kv(km(s.trackLengthM), 'Strecke') + kv(km(s.straightDistM), 'Luftlinie Start–Landung') + kv(Math.round(s.takeoffAlt) + ' → ' + Math.round(s.landingAlt) + ' m', 'Start → Landung') + kv(Math.round(s.maxAlt) + ' m', 'höchster Punkt') +
       kv('+' + num(s.maxClimb, 1) + ' m/s', 'bestes Steigen') + kv(num(s.maxSink, 1) + ' m/s', 'stärkstes Sinken') + kv(Math.round(s.totalClimb) + ' m', 'Höhengewinn gesamt') + kv(num(s.circlingShare * 100, 0) + ' %', 'Kreisanteil') + kv(num(s.avgSpeedKmh, 0) + ' km/h', 'Ø Geschwindigkeit') + kv(km(s.maxDistFromTakeoffM), 'weiteste Entfernung vom Start') + (r.heading ? kv(r.heading, 'Startrichtung') : '') + (r.landing ? kv(r.landing, 'Landeplatz') : '') + '</div>'))
+    {
+      const sc = xcScore(), wd = FBXC.wind(fixes, a.thermals)
+      let x = '<div class="card"><b>Streckenwertung (Schätzung)</b>'
+      if (sc.length && sc[0].km > 0.5) {
+        x += '<table><tr><th>Art</th><th>km</th><th>Punkte</th></tr>' + sc.map((o, i) => '<tr' + (i === 0 ? ' style="font-weight:700;color:var(--acc)"' : '') + '><td>' + o.name + '</td><td>' + num(o.km, 1) + '</td><td>' + num(o.points, 1) + '</td></tr>').join('') + '</table>'
+        x += '<div class="dim" style="font-size:12px;margin-top:6px">Wendepunkte automatisch gewählt, Faktoren 1,0 / 1,2 / 1,4 je km wie bei XContest. Dreiecke ohne Prüfung des Start-Ziel-Abstands – eine Schätzung, kein Wettkampfergebnis. Die Strecke lässt sich auf der Karte einblenden.</div>'
+      } else x += '<div class="dim">Zu kurz für eine Wertung.</div>'
+      x += '</div>'
+      body.appendChild(el(x))
+      body.appendChild(el('<div class="card"><b>Windschätzung</b>' + (wd ? '<div class="big" style="margin-top:4px">' + FBXC.dirTxt(wd.from) + ' · ' + Math.round(wd.kmh) + ' km/h</div><div class="dim" style="font-size:13px">Wind aus ' + Math.round(wd.from) + '° im Mittel der Thermikkreise (' + wd.n + ' Thermik' + (wd.n > 1 ? 'en' : '') + '). Grobe Schätzung aus dem Versatz der Kreise.</div>' : '<div class="dim">Keine Thermikkreise mit genug Drehungen – keine Schätzung möglich.</div>') + '</div>'))
+      const cb = el('<button class="btn ghost" style="width:100%;margin:6px 0">Mit anderem Flug vergleichen …</button>'); cb.onclick = () => pickCompare(); body.appendChild(cb)
+    }
     if (!s.detectedTakeoff) body.appendChild(el('<div class="card dim">Hinweis: Start/Landung konnten nicht sicher erkannt werden; es wird der ganze Track ausgewertet.</div>'))
     let h = '<div class="card"><b>Thermiken (' + a.thermals.length + ')</b><table><tr><th>#</th><th>Uhr</th><th>Gewinn</th><th>Ø m/s</th><th>Dreh.</th><th>Richt.</th></tr>'
     a.thermals.forEach((t, i) => { h += '<tr><td>' + (i + 1) + '</td><td>' + fmtTime(fixes[t.startIdx].t) + '</td><td>+' + Math.round(t.gain) + ' m</td><td>' + num(t.avgClimb, 1) + '</td><td>' + num(t.turns, 1) + '</td><td>' + ({ LEFT: 'links', RIGHT: 'rechts', MIXED: 'gemischt' }[t.direction]) + '</td></tr>' })
