@@ -43,10 +43,11 @@ input[type=range]{padding:0;margin:6px 0}
 .swbg{position:absolute;right:18px;top:50%;transform:translateY(-50%);color:#fff;font-weight:700}
 .swrap .card{margin-bottom:0;position:relative;touch-action:pan-y;transition:transform .2s}
 
-.v3fs{position:fixed;inset:0;z-index:20;background:#0b1a2e}
+.v3fs{position:fixed !important;inset:0;z-index:20;background:#0b1a2e}
 .v3fs canvas.v3{height:100%;min-height:0;border-radius:0;position:absolute;left:0;top:0}
 .v3bar{position:absolute;left:0;right:0;bottom:0;padding:8px 10px calc(env(safe-area-inset-bottom,0px) + 8px);background:linear-gradient(transparent,#0b1a2ecc 35%)}
 .v3bar input[type=range]{width:100%}
-.v3x{position:absolute;right:10px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:3}
+.v3ic{position:absolute;right:10px;top:10px;z-index:3;width:42px;height:42px;border-radius:21px;border:0;background:#0b1a2ecc;color:#fff;font-size:22px;line-height:42px;padding:0}
+.v3fs .v3ic{top:calc(env(safe-area-inset-top,0px) + 10px)}
 canvas.chart{height:calc(100vh - 300px);height:calc(100dvh - 300px);min-height:220px;max-height:560px}
 #view canvas.map{height:calc(100vh - 400px);height:calc(100dvh - 400px);min-height:280px}

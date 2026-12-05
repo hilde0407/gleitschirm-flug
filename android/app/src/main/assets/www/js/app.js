@@ -570,8 +570,8 @@
     let spi = 2; try { const k = SPD.indexOf(+localStorage.getItem('fb_speed')); if (k >= 0) spi = k } catch (e) {}
     const spdTxt = () => (spd.textContent = '⏩ ' + SPD[spi] + '×')
     spdTxt()
-    const pv = el('<button class="btn ghost sm">👁 Pilot</button>'), fsb = el('<button class="btn ghost sm">⛶ Vollbild</button>')
-    row.append(play, spd, pv, fsb, reset, zi, zo, hi, lo, sat); body.appendChild(row)
+    const pv = el('<button class="btn ghost sm">👁 Pilot</button>')
+    row.append(play, spd, pv, reset, zi, zo, hi, lo, sat); body.appendChild(row)
     const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl)
     const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Regler = Zeitpunkt · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
     let v = null, token = cur
@@ -601,17 +601,17 @@
     sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
     pv.onclick = () => { if (!v || !v.setMode) return; const p = v.getMode() !== 'pilot'; v.setMode(p ? 'pilot' : 'orbit'); pv.textContent = p ? '🛰 Außen' : '👁 Pilot'; hi.disabled = lo.disabled = p }
     // Vollbild: Ansicht füllt den ganzen Bildschirm, Bedienung liegt unten darüber
-    let fs = false, bar = null, xb = null
+    let fs = false, bar = null
+    const fsb = el('<button class="v3ic" title="Vollbild">⛶</button>'); wrap.appendChild(fsb)
     const setFs = (on) => {
       if (on === fs) return
       fs = on; cur.fs3d = on
       if (on) {
-        wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); xb = el('<button class="btn sm v3x">✕ Beenden</button>')
-        xb.onclick = () => setFs(false); wrap.append(xb, bar); bar.append(row, sl)
-        fsb.textContent = '⛶ Normal'
+        wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); wrap.appendChild(bar); bar.append(row, sl)
+        fsb.textContent = '✕'; fsb.title = 'Vollbild beenden'
       } else {
         wrap.classList.remove('v3fs'); body.insertBefore(row, help); body.insertBefore(sl, help)
-        if (bar) bar.remove(); if (xb) xb.remove(); bar = xb = null; fsb.textContent = '⛶ Vollbild'
+        if (bar) bar.remove(); bar = null; fsb.textContent = '⛶'; fsb.title = 'Vollbild'
       }
       requestAnimationFrame(() => { if (v) v.resize() }); setTimeout(() => { if (v) v.resize() }, 250)
     }
