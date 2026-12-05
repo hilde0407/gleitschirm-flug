@@ -281,59 +281,72 @@
   // ---------- Ansichten ----------
   let tab = 'start', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'site'
   let listGroup = 'log', search = '', selMode = false; const sel = new Set(); let openTrip = null
-  const TABS = { start: 'Flugbuch', flights: 'Flugbuch', trips: 'Reisen', stats: 'Statistik', places: 'Orte', more: 'Mehr' }
+  const TABS = { start: 'Cockpit', flights: 'Flugbuch', trips: 'Reisen', stats: 'Statistik', places: 'Plätze', more: 'Mehr' }
 
   function render() {
-    const hl = (tab === 'trips' || tab === 'stats') ? 'more' : tab
+    const sub = tab === 'more' || tab === 'trips'
+    const hl = sub ? 'start' : tab
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === hl))
     $('#title').textContent = TABS[tab]
-    const bk = $('#back'); bk.hidden = !(tab === 'trips' || tab === 'stats'); bk.onclick = () => { tab = 'more'; render() }
+    $('#sub').textContent = tab === 'start' ? dateLine() : ''
+    const bk = $('#back'); bk.hidden = !sub; bk.onclick = () => { tab = tab === 'trips' ? 'more' : 'start'; render() }
     const tb = $('#topbtns'); tb.innerHTML = ''
-    if (tab === 'flights' && mem.length) { const s = el('<button class="btn ghost sm">' + (selMode ? 'Fertig' : 'Auswählen') + '</button>'); s.onclick = () => { selMode = !selMode; sel.clear(); render() }; tb.appendChild(s) }
-    if (tab === 'flights') { const imp = el('<button class="btn sm">＋ Import</button>'); imp.onclick = pick; tb.appendChild(imp) }
+    if (tab === 'start') { const g = el('<button class="ibtn" aria-label="Mehr">' + ICO.gear + '</button>'); g.onclick = () => { tab = 'more'; render() }; tb.appendChild(g) }
+    if (tab === 'flights') {
+      if (mem.length) { const s = el('<button class="ibtn' + (selMode ? ' on' : '') + '" aria-label="Auswählen">' + ICO.check + '</button>'); s.onclick = () => { selMode = !selMode; sel.clear(); render() }; tb.appendChild(s) }
+      const imp = el('<button class="ibtn" aria-label="Importieren">' + ICO.plus + '</button>'); imp.onclick = pick; tb.appendChild(imp)
+    }
     const v = $('#view'); v.innerHTML = ''; v.scrollTop = 0
     document.querySelectorAll('.selbar').forEach((x) => x.remove())
     if (placeMap) placeMap = null
     ;({ start: viewStart, flights: viewFlights, trips: viewTrips, stats: viewStats, places: viewPlaces, more: viewMore })[tab](v)
     resolveCells()
   }
+  const ICO = {
+    gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg>',
+    plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  }
+  const dateLine = () => new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })
+  /** Höhenprofil als kleine Linie für Karten und Listen. */
+  function spark(r, w, h) {
+    const f = r.fixes; if (!f || f.length < 3) return ''
+    const n = Math.min(40, f.length), pts = []
+    let lo = 1e9, hi = -1e9
+    for (let i = 0; i < n; i++) { const a = f[Math.floor(i * (f.length - 1) / (n - 1))][3]; pts.push(a); if (a < lo) lo = a; if (a > hi) hi = a }
+    const d = pts.map((a, i) => (i ? 'L' : 'M') + (i * w / (n - 1)).toFixed(1) + ' ' + (h - 3 - (a - lo) / Math.max(1, hi - lo) * (h - 6)).toFixed(1)).join('')
+    return '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '"><path d="' + d + 'L' + w + ' ' + h + 'L0 ' + h + 'Z" class="sa"/><path d="' + d + '" class="sl"/></svg>'
+  }
   const recLive = () => { try { return !!(window.Android && Android.recStatus && JSON.parse(Android.recStatus()).on) } catch (e) { return false } }
   setInterval(() => { const on = recLive(); const d = $('#recdisc'); if (d) d.classList.toggle('live', on); document.querySelectorAll('.sign').forEach((x) => x.classList.toggle('live', on)) }, 2000)
 
   function viewMore(v) {
-    const row = (t, sub, fn) => { const b = el('<button class="mrow">' + t + '<span>' + (sub || '›') + '</span></button>'); b.onclick = fn; v.appendChild(b) }
-    row('Statistik', 'Jahre, Monate, Schirme, Bestwerte', () => { tab = 'stats'; render() })
-    row('Reisen', 'Flüge nach Reise', () => { tab = 'trips'; render() })
-    row('Flüge importieren', 'IGC, GPX, ZIP, Sicherung', pick)
-    row('Meine Touren und Sicherung', 'abgleichen, sichern, einlesen', () => openMT())
-    v.appendChild(el('<p class="dim" style="margin-top:22px">Flugbuch · alles bleibt auf deinem Handy. Flüge und Orte werden nur lokal gespeichert.</p>'))
+    const row = (ic, t, sub, fn) => { const b = el('<button class="mrow"><i>' + ic + '</i><b>' + t + '</b><span>' + sub + '</span></button>'); b.onclick = fn; v.appendChild(b) }
+    row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
+    row('⇩', 'Flüge importieren', 'IGC, GPX, ZIP oder Sicherung', pick)
+    row('☁', 'Meine Touren und Sicherung', 'abgleichen, sichern, einlesen', () => openMT())
+    v.appendChild(el('<p class="dim" style="margin-top:22px;font-size:13px">Alle Flüge und Orte bleiben auf deinem Handy. Das Internet braucht die App nur für Karten, Gelände und – wenn du es startest – Meine Touren.</p>'))
   }
 
   function viewStart(v) {
-    const live = recLive(), now = new Date()
-    if (mem.length) {
-      const r = mem[0], s = r.summary
-      const h = el('<div class="hero"><div class="dim">' + fmtDate(s.takeoffTimeMs) + ' · ' + fmtTime(s.takeoffTimeMs) + '</div><h2>' + esc(r.site || 'Letzter Flug') + '</h2><div class="nums"><span><span class="num">' + fmtDur(s.durationS) + '</span></span><span><span class="num">' + num(s.trackLengthM / 1000, 1) + '</span><small>km</small></span><span><span class="num">' + Math.round(s.maxAlt) + '</span><small>m max</small></span><span><span class="num">' + s.thermalCount + '</span><small>Thermiken</small></span></div></div>')
-      h.onclick = () => openDetail(r.id); v.appendChild(h)
-    }
-    if (window.Android && Android.recStart) { const sg = el('<button class="sign' + (live ? ' live' : '') + '"><i></i>' + (live ? 'Aufzeichnung läuft' : 'Aufzeichnung starten') + '</button>'); sg.onclick = openRec; v.appendChild(sg) }
-    else v.appendChild(el('<div class="dim" style="margin:8px 0 14px">Aufzeichnen geht in der Android-App.</div>'))
-    const rowb = el('<div class="row" style="gap:10px"></div>')
-    const b1 = el('<button class="btn ghost" style="flex:1">Importieren</button>'); b1.onclick = pick
-    const b2 = el('<button class="btn ghost" style="flex:1">Meine Touren</button>'); b2.onclick = () => openMT()
-    rowb.append(b1, b2); v.appendChild(rowb)
-    if (!mem.length) { v.appendChild(el('<div class="empty"><div class="big">Noch keine Flüge</div><p>Zeichne deinen ersten Flug auf oder importiere IGC- und GPX-Dateien.</p></div>')); return }
-    const yr = now.getFullYear(), ly = mem.filter((r) => new Date(r.summary.takeoffTimeMs).getFullYear() === yr)
-    const P = FBCore.Stats.between(ly, 0, 9e15)
-    v.appendChild(el('<div class="sec"><b>Dieses Jahr</b><a id="ymore">Statistik ›</a></div>'))
-    v.appendChild(el('<div class="nums" style="color:var(--ink)"><span><span class="num">' + P.flights + '</span><small> Flüge</small></span><span><span class="num">' + num(P.hours, 1) + '</span><small> h</small></span><span><span class="num">' + num(P.trackKm, 0) + '</span><small> km</small></span><span><span class="num">' + Math.round(P.maxAlt) + '</span><small> m max</small></span></div>'))
-    const mh = Array(12).fill(0); for (const r of ly) mh[new Date(r.summary.takeoffTimeMs).getMonth()] += r.summary.durationS
-    const mx = Math.max(1, ...mh)
-    v.appendChild(el('<div class="months">' + mh.map((x, i) => '<span class="' + (i === now.getMonth() ? 'now' : '') + '" style="height:' + Math.max(3, Math.round(x / mx * 100)) + '%"></span>').join('') + '</div>'))
-    $('#ymore', v).onclick = () => { tab = 'stats'; render() }
-    v.appendChild(el('<div class="sec"><b>Letzte Flüge</b><a id="fall">Alle ›</a></div>'))
+    const live = recLive(), now = new Date(), yr = now.getFullYear()
+    const can = window.Android && Android.recStart
+    const hero = el('<div class="cockpit' + (live ? ' live' : '') + '"><div class="ck-t">' + (live ? 'Aufzeichnung läuft' : 'Bereit zum Fliegen') + '</div><div class="ck-s">' + (live ? 'Tippen für das Cockpit' : can ? 'GPS, Höhe und Vario – auch bei gesperrtem Bildschirm.' : 'Aufzeichnen geht in der Android-App.') + '</div>' +
+      (can ? '<button class="go"><i></i>' + (live ? 'Zum Cockpit' : 'Flug aufzeichnen') + '</button>' : '') + '</div>')
+    if (can) $('.go', hero).onclick = openRec
+    v.appendChild(hero)
+    if (!mem.length) { v.appendChild(el('<div class="empty"><div class="big">Noch keine Flüge</div><p>Zeichne deinen ersten Flug auf oder importiere IGC- und GPX-Dateien über ⚙.</p></div>')); return }
+    const ly = mem.filter((r) => new Date(r.summary.takeoffTimeMs).getFullYear() === yr)
+    const P = FBCore.Stats.between(ly, 0, 9e15), A = FBCore.Stats.between(mem, 0, 9e15)
+    v.appendChild(el('<div class="sec"><b>Saison ' + yr + '</b><a id="smore">Statistik ›</a></div>'))
+    v.appendChild(el('<div class="tiles"><div class="tile"><b>' + P.flights + '</b><span>Flüge</span></div><div class="tile"><b>' + num(P.hours, 1) + '<small> h</small></b><span>Flugzeit</span></div><div class="tile"><b>' + num(P.trackKm, 0) + '<small> km</small></b><span>Strecke</span></div><div class="tile"><b>' + Math.round(P.maxAlt) + '<small> m</small></b><span>höchster Punkt</span></div></div>'))
+    $('#smore', v).onclick = () => { tab = 'stats'; render() }
+    const r0 = mem[0]
+    v.appendChild(el('<div class="sec"><b>Letzter Flug</b><a id="fall">Flugbuch ›</a></div>'))
     $('#fall', v).onclick = () => { tab = 'flights'; render() }
-    for (const r of mem.slice(0, 4)) v.appendChild(flightCard(r, false))
+    const big = el('<div class="lastf"><div class="lf-top"><div><div class="lf-t">' + esc(r0.site || 'Ohne Ort') + '</div><div class="dim">' + fmtDate(r0.summary.takeoffTimeMs) + ' · ' + fmtTime(r0.summary.takeoffTimeMs) + '</div></div><div class="lf-d">' + fmtDur(r0.summary.durationS) + '</div></div>' + spark(r0, 320, 70) + '<div class="lf-n"><span><b>' + num(r0.summary.trackLengthM / 1000, 1) + '</b> km</span><span><b>' + Math.round(r0.summary.maxAlt) + '</b> m max</span><span><b>+' + num(r0.summary.maxClimb, 1) + '</b> m/s</span><span><b>' + r0.summary.thermalCount + '</b> Thermiken</span></div></div>')
+    big.onclick = () => openDetail(r0.id); v.appendChild(big)
+    if (mem.length > 1) { v.appendChild(el('<div class="sec"><b>Davor</b></div>')); for (const r of mem.slice(1, 4)) v.appendChild(flightCard(r, false)) }
     const od = mem.filter((r) => { const d = new Date(r.summary.takeoffTimeMs); return d.getFullYear() < yr && d.getMonth() === now.getMonth() && Math.abs(d.getDate() - now.getDate()) <= 3 })
     if (od.length) { v.appendChild(el('<div class="sec"><b>An diesem Tag</b></div>')); for (const r of od.slice(0, 3)) v.appendChild(flightCard(r, false)) }
   }
@@ -347,10 +360,9 @@
 
   function flightCard(r, swipe) {
     const s = r.summary, ar = areaName(r)
-    const th = s.thermalCount ? '<span><b>' + s.thermalCount + '</b><small> Thermik' + (s.thermalCount === 1 ? '' : 'en') + '</small></span>' : ''
-    const c = el('<div class="card fl"><div class="row sp"><span class="t">' + (selMode ? '<span style="margin-right:8px">' + (sel.has(r.id) ? '☑' : '☐') + '</span>' : '') + esc(r.site || 'Ohne Ort') + '</span><span class="dim sm2">' + fmtDate(s.takeoffTimeMs) + ' · ' + fmtTime(s.takeoffTimeMs) + '</span></div>' +
-      '<div class="fnums"><span><b>' + fmtDur(s.durationS) + '</b></span><span><b>' + num(s.trackLengthM / 1000, 1) + '</b><small> km</small></span><span><b>' + Math.round(s.maxAlt) + '</b><small> m max</small></span>' + th + '</div>' +
-      (ar || r.glider || r.landing ? '<div class="dim sm2">' + esc([ar, r.glider, r.landing ? 'Landung: ' + r.landing : ''].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>')
+    const sub = [ar, r.glider, r.landing ? '→ ' + r.landing : ''].filter(Boolean).join(' · ')
+    const c = el('<div class="card fl">' + (selMode ? '<span class="ck">' + (sel.has(r.id) ? '☑' : '☐') + '</span>' : '') + '<div class="fl-sp">' + spark(r, 64, 44) + '</div><div class="fl-m"><div class="fl-t">' + esc(r.site || 'Ohne Ort') + '</div><div class="dim sm2">' + fmtDate(s.takeoffTimeMs) + ' · ' + fmtTime(s.takeoffTimeMs) + '</div>' +
+      '<div class="fl-n"><span><b>' + num(s.trackLengthM / 1000, 1) + '</b> km</span><span><b>' + Math.round(s.maxAlt) + '</b> m</span>' + (s.thermalCount ? '<span><b>' + s.thermalCount + '</b> Thermik' + (s.thermalCount === 1 ? '' : 'en') + '</span>' : '') + '</div>' + (sub ? '<div class="dim sm2 fl-x">' + esc(sub) + '</div>' : '') + '</div><div class="fl-d">' + fmtDur(s.durationS) + '</div></div>')
     c.onclick = () => { if (c._sw) { c._sw = false; return } if (selMode) { sel.has(r.id) ? sel.delete(r.id) : sel.add(r.id); render() } else openDetail(r.id) }
     if (!swipe || selMode) return c
     // Nach links wischen = löschen (mit Rückfrage)
@@ -403,7 +415,7 @@
     const inp = el('<input type="search" placeholder="Suchen: Ort, Gebiet, Schirm, Notiz" value="' + esc(search) + '">')
     inp.oninput = () => { search = inp.value; const pos = inp.selectionStart; render(); const n = $('#view input'); if (n) { n.focus(); n.setSelectionRange(pos, pos) } }
     v.appendChild(inp)
-    v.appendChild(chipRow([['log', 'Logbuch'], ['none', 'Karten'], ['day', 'Tag'], ['site', 'Ort'], ['area', 'Gebiet'], ['trip', 'Reise']], listGroup, (k) => { listGroup = k; render() }))
+    v.appendChild(chipRow([['log', 'Logbuch'], ['none', 'Liste'], ['day', 'Tag'], ['site', 'Ort'], ['area', 'Gebiet'], ['trip', 'Reise']], listGroup, (k) => { listGroup = k; render() }))
     const q = search.trim().toLowerCase()
     const list = q ? mem.filter((r) => (r.site + ' ' + areaName(r) + ' ' + r.glider + ' ' + r.note + ' ' + r.name).toLowerCase().includes(q)) : mem
     if (!list.length) { v.appendChild(el('<div class="empty">Nichts gefunden.</div>')); return }
@@ -567,7 +579,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'stats')) { tab = 'more'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
+  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'more')) { tab = tab === 'trips' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }

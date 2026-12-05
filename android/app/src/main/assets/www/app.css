@@ -1,10 +1,4 @@
-:root{--bg:#f2f4ee;--card:#fbfcf8;--card2:#e4e9e0;--fg:#0c2526;--dim:#4d615e;--acc:#0f5a55;--yellow:#f2c230;--ink:#0c2526;--petrol:#0c2526;--petrol2:#114042;--line:#d3dad0;--edge:#7f8f88;--up:#0f6b3a;--down:#b3261e;--danger:#b3261e;--map:#0f2224;--onmap:#e6eeea;--tipp:48px}
-@media (prefers-color-scheme:dark){:root{--bg:#081415;--card:#0f2224;--card2:#17302f;--fg:#e6eeea;--dim:#93aaa6;--acc:#7cc4b3;--ink:#e6eeea;--petrol:#0c1d1e;--petrol2:#12383a;--line:#1f3736;--edge:#5f7f7a;--up:#5fd08a;--down:#ff9d94;--danger:#c43a31}}
-@font-face{font-family:Barlow;font-weight:400;src:url(vendor/fonts/barlow-latin-400-normal.woff2)}
-@font-face{font-family:Barlow;font-weight:500;src:url(vendor/fonts/barlow-latin-500-normal.woff2)}
-@font-face{font-family:Barlow;font-weight:600;src:url(vendor/fonts/barlow-latin-600-normal.woff2)}
-@font-face{font-family:BarlowSC;font-weight:600;src:url(vendor/fonts/barlow-semi-condensed-latin-600-normal.woff2)}
-@font-face{font-family:BarlowSC;font-weight:700;src:url(vendor/fonts/barlow-semi-condensed-latin-700-normal.woff2)}
+:root{--bg:#0b1a2e;--card:#14263f;--card2:#1b3354;--fg:#eaf1fa;--dim:#8fa5c2;--acc:#ffb703;--up:#3ddc84;--down:#ff5a5f}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.35 system-ui,sans-serif;overflow:hidden}
 #app{display:flex;flex-direction:column;height:100%}
@@ -74,68 +68,92 @@ canvas.chart{height:calc(100vh - 300px);height:calc(100dvh - 300px);min-height:2
 #topbtns{display:flex;gap:6px;flex-wrap:nowrap}
 #top h1{white-space:nowrap}
 
-/* ---- Gestaltung nach „Mein Tourentagebuch“: Papier, Tinte, Petrol, Gelb ---- */
-html,body{font-family:Barlow,system-ui,sans-serif;font-size:16px;line-height:1.4}
-h1,.big,.rv,.num{font-family:BarlowSC,Barlow,sans-serif;font-weight:700}
-#top{background:var(--bg);color:var(--ink);padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 6px;min-height:52px}
-#top h1{font-size:1.75rem;line-height:1.1}
-#view{padding:8px 16px 24px}
-#tabs{background:var(--petrol);padding-bottom:env(safe-area-inset-bottom,0px);align-items:flex-end}
-#tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;color:#b9cbc7;font-size:.8rem;font-weight:500;min-height:56px;justify-content:center;box-shadow:none}
-#tabs button svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-#tabs button.on{color:#fff;box-shadow:inset 0 3px 0 var(--yellow)}
-#tabs #recdisc{flex:0 0 76px;box-shadow:none;position:relative}
-#tabs #recdisc i{position:absolute;top:-18px;left:50%;margin-left:-32px;width:64px;height:64px;border-radius:50%;background:var(--yellow);box-shadow:0 2px 8px #0006}
-#tabs #recdisc i::after{content:"";position:absolute;inset:20px;border-radius:50%;background:#241d00}
-#tabs #recdisc.live i{background:var(--danger)}#tabs #recdisc.live i::after{background:#fff;border-radius:6px}
-.back{background:none;border:0;color:var(--acc);font-size:1.05rem;font-weight:600;padding:8px 8px 8px 0;min-height:var(--tipp)}
-#top .back:not([hidden])+h1{margin-left:0}
-button.btn{background:var(--yellow);color:#241d00;border-radius:12px;min-height:var(--tipp);padding:10px 16px;font-weight:600}
-button.ghost{background:var(--card2);color:var(--fg);border:1px solid var(--edge)}
-button.sm{min-height:40px;padding:6px 12px}
-.card{background:none;border-radius:0;padding:12px 0;margin:0;border-bottom:1px solid var(--line)}
-.card.fl{gap:3px}
-.modal .card,.selbar{background:var(--card);border-radius:16px;padding:16px;border:1px solid var(--edge)}
-.kv{background:none;border-radius:0;padding:8px 0;border-bottom:1px solid var(--line)}.kv b{font-family:BarlowSC,Barlow;font-size:1.75rem;font-weight:700;line-height:1.1}
-.chip{background:none;border:1px solid var(--edge);color:var(--fg);min-height:40px;padding:6px 14px;border-radius:20px}
-.chip.on{background:var(--petrol);border-color:var(--petrol);color:#fff}
-input,select,textarea{background:var(--card);border:1px solid var(--edge);border-radius:12px;color:var(--fg);min-height:var(--tipp)}
-canvas.map,canvas.chart{background:var(--map)}
-.v3fs,.recv{background:var(--bg)}
-.v3bar{color:#e6eeea}
+/* ================= Gestaltung 3: Cockpit ================= */
+@font-face{font-family:BarlowSC;font-weight:600;src:url(vendor/fonts/barlow-semi-condensed-latin-600-normal.woff2)}
+@font-face{font-family:BarlowSC;font-weight:700;src:url(vendor/fonts/barlow-semi-condensed-latin-700-normal.woff2)}
+:root{--sky:#3da9fc;--line:#ffffff14;--glass:#0d1f38d9;--r:20px}
+html,body{background:radial-gradient(120% 60% at 50% -10%,#16355f 0%,#0b1a2e 55%,#071120 100%) fixed;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+h1,.big,.num,.tile b,.lf-d,.fl-d,.rv,.logtot b{font-family:BarlowSC,system-ui,sans-serif;font-weight:700}
+#top{background:none;padding:calc(env(safe-area-inset-top,0px) + 14px) 18px 6px;align-items:flex-end;gap:10px}
+#top .ttl{flex:1;min-width:0}#top h1{font-size:2rem;line-height:1.05;letter-spacing:-.01em}#sub{font-size:.9rem;text-transform:capitalize}
+.back{background:none;border:0;color:var(--sky);font-size:1.05rem;font-weight:600;padding:10px 6px 10px 0;min-height:44px}
+#topbtns{display:flex;gap:8px;align-items:center}
+.ibtn{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:#ffffff0d;color:var(--fg);display:flex;align-items:center;justify-content:center;padding:0;backdrop-filter:blur(8px)}
+.ibtn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ibtn.on{background:var(--acc);color:#1a1200;border-color:transparent}
+#view{padding:8px 18px 28px}
+/* Tab-Leiste: Glas, Symbole, mittig der Aufzeichnen-Knopf */
+#tabs{background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-top:1px solid var(--line);padding:0 4px env(safe-area-inset-bottom,0px);align-items:flex-end}
+#tabs button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:60px;padding:6px 0 4px;background:none;border:0;color:var(--dim);font-size:11.5px;font-weight:600;box-shadow:none;position:relative}
+#tabs button svg{width:25px;height:25px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#tabs button.on{color:var(--acc);box-shadow:none}
+#tabs button.on::before{content:"";position:absolute;top:0;left:30%;right:30%;height:3px;border-radius:0 0 3px 3px;background:var(--acc)}
+#tabs #recdisc{flex:0 0 78px}
+#tabs #recdisc i{position:absolute;top:-20px;left:50%;margin-left:-31px;width:62px;height:62px;border-radius:50%;background:linear-gradient(145deg,#ffcf4d,#ff9f1c);box-shadow:0 6px 18px #ff9f1c66,0 0 0 5px #0b1a2e}
+#tabs #recdisc i::after{content:"";position:absolute;inset:19px;border-radius:50%;background:#2a1a00}
+#tabs #recdisc.live i{background:linear-gradient(145deg,#ff6b6b,#e5484d);box-shadow:0 6px 18px #e5484d88,0 0 0 5px #0b1a2e}
+#tabs #recdisc.live i::after{background:#fff;border-radius:6px;inset:20px}
+@keyframes pulse{50%{opacity:.55}}
+#tabs #recdisc.live i{animation:pulse 1.6s infinite}
+/* Karten & Flächen */
+.card{background:linear-gradient(180deg,#ffffff0f,#ffffff08);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:10px}
+.modal .card,.selbar{background:#13294a;border-radius:var(--r)}
+button.btn{border-radius:14px;min-height:44px;padding:10px 16px;font-weight:700}
+button.ghost{background:#ffffff14;color:var(--fg);border:1px solid var(--line)}
+button.sm{min-height:38px;padding:6px 12px;border-radius:12px}
+.chips{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:8px;margin:0 -18px 12px;padding:2px 18px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;background:#ffffff0f;border:1px solid var(--line);color:var(--fg);border-radius:20px;padding:8px 15px;min-height:38px;font-weight:600}
+.chip.on{background:var(--acc);color:#1a1200;border-color:transparent}
+input,select,textarea{background:#ffffff0f;border:1px solid var(--line);border-radius:14px;min-height:46px;color:var(--fg)}
+input[type=search]{margin:2px 0 12px}
+.sec{display:flex;justify-content:space-between;align-items:baseline;margin:24px 2px 10px}.sec b{font-size:1.15rem;font-weight:700}.sec a{color:var(--sky);font-weight:600;font-size:.95rem}
+.gh{border:0;margin:22px 2px 8px}.gh b{font-size:1.1rem}
+.empty{padding:50px 10px}
+/* Cockpit-Karte (Start) */
+.cockpit{border-radius:26px;padding:22px 20px 20px;background:linear-gradient(150deg,#2a6fdb 0%,#1b4a9c 45%,#112b57 100%);border:1px solid #ffffff22;box-shadow:0 10px 30px #0a1f4a88;position:relative;overflow:hidden;margin-top:6px}
+.cockpit::after{content:"";position:absolute;right:-40px;top:-50px;width:190px;height:190px;border-radius:50%;background:radial-gradient(#ffffff30,#ffffff00 70%)}
+.cockpit.live{background:linear-gradient(150deg,#e5484d,#9b1f2a)}
+.ck-t{font-family:BarlowSC,system-ui;font-weight:700;font-size:1.75rem;position:relative}
+.ck-s{opacity:.85;margin:4px 0 18px;max-width:80%;position:relative}
+.go{width:100%;min-height:58px;border:0;border-radius:16px;background:#fff;color:#0b1a2e;font-weight:800;font-size:1.1rem;display:flex;align-items:center;justify-content:center;gap:10px;position:relative}
+.go i{width:14px;height:14px;border-radius:50%;background:#e5484d}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:linear-gradient(180deg,#ffffff10,#ffffff08);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
+.tile b{display:block;font-size:2.1rem;line-height:1.05}.tile b small{font-size:1rem;font-weight:600;color:var(--dim)}.tile span{color:var(--dim);font-size:.85rem}
+.lastf{border:1px solid var(--line);border-radius:var(--r);padding:16px;background:linear-gradient(180deg,#ffffff12,#ffffff06)}
+.lf-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.lf-t{font-size:1.25rem;font-weight:700}.lf-d{font-size:1.7rem;color:var(--acc)}
+.lastf .spark{width:100%;height:70px;margin:12px 0 8px}
+.lf-n{display:flex;gap:16px;flex-wrap:wrap;color:var(--dim);font-size:.9rem}.lf-n b{color:var(--fg);font-family:BarlowSC;font-size:1.15rem}
+.spark .sa{fill:#3da9fc22;stroke:none}.spark .sl{fill:none;stroke:var(--sky);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+/* Flugzeile */
+.card.fl{display:flex;flex-direction:row;align-items:center;gap:12px;padding:12px 14px}
+.fl-sp{flex:0 0 64px}.fl-sp .spark{width:64px;height:44px;display:block}
+.fl-m{flex:1;min-width:0}.fl-t{font-weight:700;font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fl-n{display:flex;gap:12px;font-size:.88rem;color:var(--dim);margin-top:2px}.fl-n b{color:var(--fg);font-family:BarlowSC;font-size:1.05rem}
+.fl-x{margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fl-d{font-size:1.15rem;color:var(--acc);white-space:nowrap}.ck{font-size:1.3rem}.sm2{font-size:.85rem}
+.swrap{border-radius:var(--r);background:var(--down);margin-bottom:10px}.swrap .card{margin-bottom:0;background:#0f2038}
+/* Mehr */
+.mrow{display:flex;align-items:center;gap:14px;width:100%;min-height:64px;padding:12px 16px;margin-bottom:10px;background:linear-gradient(180deg,#ffffff10,#ffffff08);border:1px solid var(--line);border-radius:var(--r);color:var(--fg);text-align:left;font-size:1rem}
+.mrow i{font-style:normal;width:38px;height:38px;border-radius:12px;background:#3da9fc26;color:var(--sky);display:flex;align-items:center;justify-content:center;font-size:1.2rem}
+.mrow b{flex:1;font-weight:700}.mrow span{color:var(--dim);font-size:.8rem;max-width:42%;text-align:right}
+/* Logbuch */
+.logtot{display:flex;border:1px solid var(--line);border-radius:var(--r);padding:12px 8px;margin-bottom:6px;background:linear-gradient(180deg,#ffffff10,#ffffff06)}
+.logtot div{flex:1;text-align:center}.logtot b{display:block;font-size:1.9rem;line-height:1.05}.logtot small{color:var(--dim);font-size:.8rem}
+.lrow{display:grid;grid-template-columns:40px 1fr auto;column-gap:8px;padding:11px 4px;border-bottom:1px solid var(--line);align-items:baseline}
+.lrow .ln{font-family:BarlowSC;font-weight:700;color:var(--dim)}.lrow .ld{font-weight:600}.lrow .lt{font-family:BarlowSC;font-weight:700;font-size:1.15rem;color:var(--acc)}
+.lrow .lp{grid-column:2/4;font-size:.92rem}.lrow .lg{grid-column:2/4;color:var(--dim);font-size:.82rem}.lrow .lg:empty{display:none}
+.lrow.sel{background:#ffffff14}.lhead{color:var(--dim);font-size:.75rem;padding:2px 4px}
+.lsum{display:flex;justify-content:space-between;padding:8px 4px;font-size:.9rem;color:var(--dim)}.lsum b{font-family:BarlowSC;color:var(--fg);font-size:1.05rem}
+/* Flug-Details: Karteireiter als Segment */
+#dtabs{display:flex;gap:4px;background:#ffffff0d;border:1px solid var(--line);border-radius:16px;padding:4px;margin:6px 16px 4px !important;overflow:visible}
+#dtabs .chip{flex:1;border:0;background:none;border-radius:12px;padding:9px 0;text-align:center;min-height:40px}
+#dtabs .chip.on{background:var(--acc);color:#1a1200}
+#detail #top{background:none}
+canvas.map,canvas.chart{border-radius:var(--r)}
+/* Aufzeichnungs-Cockpit */
+.recv{background:radial-gradient(120% 60% at 50% -10%,#16355f,#0b1a2e 55%,#071120)}
+.rbig .rv{font-size:46px}.rgrid .rbig{background:linear-gradient(180deg,#ffffff10,#ffffff06);border:1px solid var(--line);border-radius:var(--r);padding:12px 6px;margin:4px}
+.rstart{background:linear-gradient(145deg,#ffcf4d,#ff9f1c) !important;color:#2a1a00 !important;border-radius:18px !important;min-height:60px}
+.rstop{background:#e5484d !important;color:#fff !important;border-radius:18px !important;min-height:60px}
 .recfab{display:none}
-.gh{border-bottom:2px solid var(--ink);padding-bottom:4px;margin-top:22px}.gh b{font-family:BarlowSC,Barlow;font-size:1.2rem;font-weight:600}
-.swrap{border-radius:0}
-#detail{background:var(--bg)}
-.hero{margin:-8px -16px 12px;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 16px;background:linear-gradient(160deg,var(--petrol2),var(--petrol));color:#fff}
-.hero .dim{color:#b9cbc7}.hero h2{font-family:BarlowSC,Barlow;font-size:1.75rem;margin:2px 0 8px}
-.nums{display:flex;gap:18px;flex-wrap:wrap;align-items:baseline}
-.nums .num{font-size:1.75rem;line-height:1}.nums small{font-size:.84rem;font-weight:500;opacity:.8;margin-left:2px}
-.sign{display:block;width:100%;margin:6px 0 14px;min-height:64px;border:0;border-radius:12px;background:var(--yellow);color:#241d00;font-family:BarlowSC,Barlow;font-size:1.4rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:10px}
-.sign.live{background:var(--danger);color:#fff}
-.sign i{width:16px;height:16px;border-radius:50%;background:currentColor;display:inline-block}
-.sec{display:flex;justify-content:space-between;align-items:baseline;margin:26px 0 8px}.sec b{font-family:BarlowSC,Barlow;font-size:1.2rem;font-weight:600}.sec a{color:var(--acc);font-weight:600}
-.months{display:flex;align-items:flex-end;gap:4px;height:56px;margin:8px 0}.months span{flex:1;background:var(--edge);border-radius:3px;min-height:2px}.months span.now{background:var(--ink)}
-.mrow{display:flex;justify-content:space-between;align-items:center;min-height:var(--tipp);padding:10px 0;border-bottom:1px solid var(--line);font-weight:600;width:100%;background:none;color:var(--fg);text-align:left;border-left:0;border-right:0;border-top:0;font-size:1rem}
-.mrow span{color:var(--dim);font-weight:400}
-
-.swrap{background:var(--danger)}
-.swrap .card{background:var(--bg)}
-.swbg{color:#fff}
-.sm2{font-size:.84rem;font-weight:500}
-.fl .t{font-size:1.1rem}
-.fnums{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;color:var(--ink)}
-.fnums b{font-family:BarlowSC,Barlow;font-size:1.3rem;font-weight:700}.fnums small{color:var(--dim);font-size:.84rem}
-.chip.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
-.card.fl{padding:14px 0}
-
-.logtot{display:flex;gap:0;border-bottom:2px solid var(--ink);padding:6px 0 12px;margin-bottom:4px}
-.logtot div{flex:1}.logtot b{display:block;font-family:BarlowSC,Barlow;font-size:2rem;font-weight:700;line-height:1.05}.logtot small{color:var(--dim);font-size:.84rem}
-.lrow{display:grid;grid-template-columns:44px 1fr auto;column-gap:8px;padding:10px 0 9px;border-bottom:1px solid var(--line);min-height:var(--tipp);align-items:baseline}
-.lrow .ln{font-family:BarlowSC,Barlow;font-weight:700;font-size:1.1rem;color:var(--dim)}
-.lrow .ld{font-weight:600}.lrow .lt{font-family:BarlowSC,Barlow;font-weight:700;font-size:1.2rem}
-.lrow .lp{grid-column:2/4;font-size:.95rem}.lrow .lg{grid-column:2/4;color:var(--dim);font-size:.84rem}
-.lrow .lg:empty{display:none}
-.lrow.sel{background:var(--card2)}
-.lhead{min-height:0;padding:4px 0;color:var(--dim);font-size:.8rem;font-weight:500;border-bottom:1px solid var(--edge)}
-.lsum{display:flex;justify-content:space-between;padding:8px 0;font-size:.95rem;border-bottom:1px solid var(--line)}.lsum b{font-family:BarlowSC,Barlow;font-size:1.1rem}
