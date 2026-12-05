@@ -746,14 +746,14 @@
       if (on) {
         const gps = st.age < 0 ? 'Suche GPS …' : st.age > 5000 ? 'GPS-Signal verloren' : 'GPS ±' + Math.round(st.acc) + ' m'
         const html = big(fmtT(Date.now() - st.start), '', 'Aufzeichnungszeit') + '<div class="rgrid">' + big(Math.round(st.alt), ' m', 'Höhe (GPS)') + big((st.vario >= 0 ? '+' : '') + st.vario.toFixed(1), ' m/s', 'Steigen') + big(Math.round(st.speed * 3.6), ' km/h', 'Geschwindigkeit') + big(st.n, '', 'Punkte') + '</div><div class="dim" style="text-align:center;margin:6px 0">' + gps + '</div>'
-        if (lastOn !== true) { b.innerHTML = '<div id="rlive"></div><button class="btn rstop" id="rst">■ Aufzeichnung beenden und speichern</button><div class="dim" style="margin-top:12px;font-size:13px">Die Aufzeichnung läuft auch bei gesperrtem Bildschirm weiter. Du kannst dieses Fenster schließen und die App verlassen.</div>'; $('#rst', b).onclick = () => { if (confirm('Aufzeichnung beenden und Flug speichern?')) finish() } }
+        if (lastOn !== true) { b.innerHTML = '<div id="rlive"></div><button class="btn rstop" id="rst">■ Aufzeichnung beenden und speichern</button><div class="dim" style="margin-top:12px;font-size:13px">Die Aufzeichnung läuft auch bei gesperrtem Bildschirm weiter. Du kannst dieses Fenster schließen und die App verlassen.</div>'; $('#rst', b).onclick = async () => { if (await ask('Aufzeichnung beenden und als Flug speichern?', 'Beenden und speichern', false)) finish() } }
         $('#rlive', b).innerHTML = html
       } else if (lastOn !== false || lastN !== st.file) {
         const left = st.file > 100
         b.innerHTML = (left ? '<div class="card"><b>Gespeicherte Aufzeichnung gefunden</b><div class="dim">Die letzte Aufzeichnung wurde noch nicht als Flug gespeichert.</div><div class="row" style="margin-top:8px"><button class="btn" id="rsv">Als Flug speichern</button><button class="btn ghost" id="rdi">Verwerfen</button></div></div>' : '') +
           '<div class="card"><b>Neue Aufzeichnung</b><div class="dim" style="margin:4px 0 10px">Starte kurz vor dem Start am Startplatz. Die App zeichnet GPS-Position und Höhe jede Sekunde auf; Start, Landung, Thermik und Hangflug werden danach automatisch erkannt. Beim ersten Mal fragt Android nach der Standortfreigabe.</div><button class="btn rstart" id="rgo">● Aufzeichnung starten</button></div>'
-        $('#rgo', b).onclick = () => { if (left && !confirm('Die gespeicherte Aufzeichnung bleibt erhalten und wird mit der neuen verbunden. Trotzdem starten?')) return; Android.recStart(); setTimeout(paint, 700) }
-        if (left) { $('#rsv', b).onclick = () => finish(); $('#rdi', b).onclick = () => { if (confirm('Aufzeichnung wirklich verwerfen?')) { Android.recDiscard(); lastOn = null; paint() } } }
+        $('#rgo', b).onclick = async () => { if (left && !(await ask('Die gespeicherte Aufzeichnung bleibt erhalten und wird mit der neuen verbunden. Trotzdem starten?', 'Starten', false))) return; Android.recStart(); setTimeout(paint, 700) }
+        if (left) { $('#rsv', b).onclick = () => finish(); $('#rdi', b).onclick = async () => { if (await ask('Aufzeichnung wirklich verwerfen?', 'Verwerfen', true)) { Android.recDiscard(); lastOn = null; paint() } } }
       }
       lastOn = on; lastN = st.file
     }
