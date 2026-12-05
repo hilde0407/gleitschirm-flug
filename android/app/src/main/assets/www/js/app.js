@@ -290,7 +290,8 @@
     if (tab === 'flights' && mem.length) { const s = el('<button class="btn ghost sm">' + (selMode ? 'Fertig' : 'Auswählen') + '</button>'); s.onclick = () => { selMode = !selMode; sel.clear(); render() }; tb.appendChild(s) }
     const imp = el('<button class="btn sm">+ Import</button>'); imp.onclick = pick
     const cl = el('<button class="btn ghost sm">☁</button>'); cl.onclick = () => openMT(); tb.append(cl, imp)
-    if (window.Android && Android.recStart) { const rb = el('<button class="btn sm" style="background:#e5484d;color:#fff">● Aufzeichnen</button>'); rb.onclick = openRec; tb.insertBefore(rb, tb.firstChild) }
+    document.querySelectorAll('.recfab').forEach((x) => x.remove())
+    if (tab === 'flights' && window.Android && Android.recStart) { const rb = el('<button class="recfab"><i></i>Aufzeichnen</button>'); rb.onclick = openRec; document.body.appendChild(rb) }
     const v = $('#view'); v.innerHTML = ''
     document.querySelectorAll('.selbar').forEach((x) => x.remove())
     if (placeMap) placeMap = null
@@ -643,9 +644,10 @@
     }
     return out
   }
-  function closeRec() { recOpen = false; clearInterval(recTimer); const d = $('#recview'); if (d) d.remove() }
+  function closeRec() { recOpen = false; document.querySelectorAll('.recfab').forEach((x) => (x.style.display = ''));  clearInterval(recTimer); const d = $('#recview'); if (d) d.remove() }
   function openRec() {
     if (recOpen) return
+    document.querySelectorAll('.recfab').forEach((x) => (x.style.display = 'none'))
     recOpen = true
     const d = el('<div id="recview" class="recv"><header id="top"><h1>Aufzeichnung</h1><button class="btn ghost sm" id="rclose">Schließen</button></header><div class="recb"></div></div>')
     document.body.appendChild(d); $('#rclose', d).onclick = closeRec

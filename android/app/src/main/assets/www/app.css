@@ -63,3 +63,7 @@ canvas.chart{height:calc(100vh - 300px);height:calc(100dvh - 300px);min-height:2
 .rstart,.rstop{width:100%;padding:16px;font-size:17px;border-radius:12px}
 .rstart{background:#e5484d !important;color:#fff !important}
 .rstop{background:#444 !important;color:#fff !important}
+.recfab{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 62px);z-index:4;display:flex;align-items:center;gap:8px;background:#e5484d;color:#fff;border:0;border-radius:28px;padding:13px 18px;font-size:15px;font-weight:700;box-shadow:0 3px 10px #0008}
+.recfab i{width:12px;height:12px;border-radius:50%;background:#fff;display:inline-block}
+#topbtns{display:flex;gap:6px;flex-wrap:nowrap}
+#top h1{white-space:nowrap}
