@@ -220,7 +220,7 @@
     }
     mem.sort((a, b) => b.summary.takeoffTimeMs - a.summary.takeoffTimeMs)
     if (d.settings && !Object.keys(SET()).length) jset('fb_set', d.settings)
-    else if (d.settings) setSet((s) => { s.areas = Object.assign({}, d.settings.areas || {}, s.areas || {}); s.trips = (s.trips || []).concat((d.settings.trips || []).filter((t) => !(s.trips || []).some((x) => x.id === t.id))); s.tripNames = Object.assign({}, d.settings.tripNames || {}, s.tripNames || {}); s.hidden = Object.assign({}, d.settings.hidden || {}, s.hidden || {}); if (!s.home && d.settings.home) s.home = d.settings.home })
+    else if (d.settings) setSet((s) => { if (!s.gear && d.settings.gear) s.gear = d.settings.gear; s.areas = Object.assign({}, d.settings.areas || {}, s.areas || {}); s.trips = (s.trips || []).concat((d.settings.trips || []).filter((t) => !(s.trips || []).some((x) => x.id === t.id))); s.tripNames = Object.assign({}, d.settings.tripNames || {}, s.tripNames || {}); s.hidden = Object.assign({}, d.settings.hidden || {}, s.hidden || {}); if (!s.home && d.settings.home) s.home = d.settings.home })
     jset('fb_cells', Object.assign({}, d.cells || {}, cells()))
     jset('fb_del', stones().concat((d.deleted || []).filter((s) => !stones().some((x) => x.mt === s.mt && x.t === s.t))).slice(-3000))
     toast(added + ' Flüge aus der Sicherung übernommen'); render()
@@ -286,15 +286,15 @@
   // ---------- Ansichten ----------
   let tab = 'start', statGroup = 'year', statFilter = 'all', placeSel = null, placeMap = null, placeMode = 'db'
   let listGroup = 'log', search = '', selMode = false; const sel = new Set(); let openTrip = null
-  const TABS = { start: 'Cockpit', flights: 'Flugbuch', trips: 'Reisen', sitedb: 'Platzdatenbank', stats: 'Statistik', places: 'Plätze', more: 'Mehr' }
+  const TABS = { start: 'Cockpit', flights: 'Flugbuch', trips: 'Reisen', sitedb: 'Platzdatenbank', gear: 'Ausrüstung', stats: 'Statistik', places: 'Plätze', more: 'Mehr' }
 
   function render() {
-    const sub = tab === 'more' || tab === 'trips' || tab === 'sitedb'
+    const sub = tab === 'more' || tab === 'trips' || tab === 'sitedb' || tab === 'gear'
     const hl = sub ? 'start' : tab
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === hl))
     $('#title').textContent = TABS[tab]
     $('#sub').textContent = tab === 'start' ? dateLine() : ''
-    const bk = $('#back'); bk.hidden = !sub; bk.onclick = () => { tab = tab === 'trips' || tab === 'sitedb' ? 'more' : 'start'; render() }
+    const bk = $('#back'); bk.hidden = !sub; bk.onclick = () => { tab = tab === 'trips' || tab === 'sitedb' || tab === 'gear' ? 'more' : 'start'; render() }
     const tb = $('#topbtns'); tb.innerHTML = ''
     if (tab === 'start') { const g = el('<button class="ibtn" aria-label="Mehr">' + ICO.gear + '</button>'); g.onclick = () => { tab = 'more'; render() }; tb.appendChild(g) }
     if (tab === 'flights') {
@@ -304,7 +304,7 @@
     const v = $('#view'); v.innerHTML = ''; v.scrollTop = 0
     document.querySelectorAll('.selbar').forEach((x) => x.remove())
     if (placeMap) placeMap = null
-    ;({ start: viewStart, flights: viewFlights, trips: viewTrips, sitedb: viewSiteDb, stats: viewStats, places: viewPlaces, more: viewMore })[tab](v)
+    ;({ start: viewStart, flights: viewFlights, trips: viewTrips, sitedb: viewSiteDb, gear: viewGear, stats: viewStats, places: viewPlaces, more: viewMore })[tab](v)
     resolveCells()
   }
   const ICO = {
@@ -381,6 +381,76 @@
     v.appendChild(el('<p class="dim" style="font-size:12px;margin-top:18px">Quelle: ParaglidingEarth (paragliding.earth), Lizenz Creative Commons BY-SA 3.0. Angaben ohne Gewähr – vor Ort gelten Hinweisschilder, Gelände-Infos des Vereins und die örtlichen Regeln.</p>'))
   }
 
+  // ----- Ausrüstung und Wartung -----
+  const GEAR_TYPES = { wing: 'Gleitschirm', harness: 'Gurtzeug', reserve: 'Rettungsgerät', helmet: 'Helm', vario: 'Vario / GPS', other: 'Sonstiges' }
+  const GEAR_TASKS = { wing: [['Nachprüfung (Check)', 24, 100]], harness: [['Gurtzeug-Check', 24, 0]], reserve: [['Rettung neu packen', 12, 0]], helmet: [['Helm ersetzen', 60, 0]], vario: [['Akku/Funktion prüfen', 12, 0]], other: [['Kontrolle', 12, 0]] }
+  const GEAR = () => SET().gear || []
+  const isoDay = (d) => new Date(d).toISOString().slice(0, 10)
+  const addMonths = (iso, m) => { const d = new Date(iso + 'T12:00:00'); d.setMonth(d.getMonth() + m); return d.getTime() }
+  const gearHours = (it, sinceIso) => { const n = norm(it.name), t0 = sinceIso ? new Date(sinceIso + 'T00:00:00').getTime() : 0; return mem.filter((r) => r.glider && norm(r.glider) === n && r.summary.takeoffTimeMs >= t0).reduce((x, r) => x + r.summary.durationS, 0) / 3600 }
+  /** Stand einer Aufgabe: fällig am (ms) und/oder verbleibende Stunden; state: over | soon | ok */
+  function taskState(it, t) {
+    const base = t.last || it.bought, o = { dueMs: null, hoursLeft: null, state: 'ok' }
+    if (t.months && base) { o.dueMs = addMonths(base, t.months); const d = (o.dueMs - Date.now()) / 864e5; if (d < 0) o.state = 'over'; else if (d <= 30) o.state = 'soon' }
+    if (t.hours && it.type === 'wing') { o.hoursLeft = t.hours - gearHours(it, base); if (o.hoursLeft <= 0) o.state = 'over'; else if (o.hoursLeft <= 10 && o.state === 'ok') o.state = 'soon' }
+    return o
+  }
+  const stateOf = (it) => { let s = 'ok'; for (const t of it.tasks || []) { const x = taskState(it, t).state; if (x === 'over') return 'over'; if (x === 'soon') s = 'soon' } return s }
+  const dueTxt = (it, t) => { const o = taskState(it, t), p = []; if (o.dueMs) p.push((o.state === 'over' && o.dueMs < Date.now() ? 'überfällig seit ' : 'fällig ') + fmtDate(o.dueMs)); if (o.hoursLeft != null) p.push(o.hoursLeft > 0 ? 'noch ' + num(o.hoursLeft, 0) + ' h' : (num(-o.hoursLeft, 0) + ' h drüber')); return p.join(' · ') || 'ohne Frist' }
+  const gearAlerts = () => { const out = []; for (const it of GEAR()) for (const t of it.tasks || []) { const x = taskState(it, t); if (x.state !== 'ok') out.push({ it, t, state: x.state, txt: dueTxt(it, t) }) } return out.sort((a, b) => (a.state === 'over' ? 0 : 1) - (b.state === 'over' ? 0 : 1)) }
+  const gearSub = () => { const al = gearAlerts().length, n = GEAR().length; return n ? n + ' Teile' + (al ? ' · ' + al + ' fällig' : '') : 'Schirm, Gurtzeug, Rettung …' }
+  const hash = (s) => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 100000 }
+  /** Erinnerungen als Systembenachrichtigung ansetzen: 14 Tage vorher und am Fälligkeitstag, jeweils 9 Uhr */
+  function gearRemind() {
+    if (!(window.Android && Android.remind)) return
+    for (const it of GEAR()) for (const t of it.tasks || []) {
+      const id = hash(it.id + t.id) * 2, x = t.months ? taskState(it, t).dueMs : null
+      const at = (ms) => { const d = new Date(ms); d.setHours(9, 0, 0, 0); return d.getTime() }
+      try { Android.remind(id, it.name + ': ' + t.name, x ? 'fällig am ' + fmtDate(x) : '', x ? at(x - 14 * 864e5) : 0); Android.remind(id + 1, it.name + ': ' + t.name, 'heute fällig', x ? at(x) : 0) } catch (e) { /* egal */ }
+    }
+  }
+  function gearSave() { setSet(() => {}); gearRemind() }
+  async function gearAdd() {
+    const o = await form('Ausrüstung hinzufügen', [{ id: 'type', label: 'Art (Gleitschirm, Gurtzeug, Rettung, Helm, Vario, Sonstiges)', value: 'Gleitschirm', list: Object.values(GEAR_TYPES) }, { id: 'name', label: 'Bezeichnung (bei Schirmen wie im Feld „Schirm“ der Flüge)', list: [...new Set(mem.map((x) => x.glider).filter(Boolean))] }, { id: 'bought', label: 'Angeschafft am', type: 'date', value: isoDay(Date.now()) }, { id: 'note', label: 'Notiz (Hersteller, Größe, Seriennr.)' }], 'Hinzufügen')
+    if (!o || !o.name) return
+    const type = Object.keys(GEAR_TYPES).find((k) => norm(GEAR_TYPES[k]).startsWith(norm(o.type).slice(0, 4))) || 'other'
+    const it = { id: 'g' + Date.now(), type, name: o.name, bought: o.bought, note: o.note, tasks: GEAR_TASKS[type].map(([n, m, h], i) => ({ id: 't' + i, name: n, months: m, hours: h, last: '' })) }
+    setSet((s) => { s.gear = (s.gear || []).concat([it]) }); gearRemind(); render(); gearDetail(it.id)
+  }
+  function gearDetail(id) {
+    const it = GEAR().find((x) => x.id === id); if (!it) return
+    const m = el('<div class="modal" style="align-items:flex-start;overflow:auto"><div class="card" id="gcard"></div></div>'); document.body.appendChild(m)
+    const draw = () => {
+      const c = $('#gcard', m); const it2 = GEAR().find((x) => x.id === id); if (!it2) { m.remove(); return }
+      let h = '<div class="row sp"><b style="font-size:1.15rem">' + esc(it2.name) + '</b><button class="btn ghost sm" id="gx">Schließen</button></div><div class="dim">' + GEAR_TYPES[it2.type] + (it2.bought ? ' · angeschafft ' + fmtDate(new Date(it2.bought + 'T12:00:00').getTime()) : '') + '</div>'
+      if (it2.note) h += '<div style="margin:6px 0">' + esc(it2.note) + '</div>'
+      if (it2.type === 'wing') h += '<div class="dim" style="margin:6px 0">' + num(gearHours(it2), 1) + ' Flugstunden und ' + mem.filter((r) => r.glider && norm(r.glider) === norm(it2.name)).length + ' Flüge mit diesem Schirm (Zuordnung über den Namen im Feld „Schirm“)</div>'
+      h += '<b style="display:block;margin-top:10px">Wartung und Kontrolle</b>'
+      for (const t of it2.tasks || []) { const st = taskState(it2, t).state; h += '<div class="mrow" style="flex-wrap:wrap"><div style="flex:1;min-width:60%"><b style="color:' + (st === 'over' ? 'var(--down)' : st === 'soon' ? '#ffb703' : 'inherit') + '">' + (st === 'ok' ? '● ' : '▲ ') + esc(t.name) + '</b><div class="dim" style="font-size:13px">alle ' + (t.months ? t.months + ' Monate' : '–') + (t.hours && it2.type === 'wing' ? ' oder ' + t.hours + ' h' : '') + ' · zuletzt ' + (t.last ? fmtDate(new Date(t.last + 'T12:00:00').getTime()) : 'nie') + '<br>' + dueTxt(it2, t) + '</div></div><button class="btn sm" data-done="' + t.id + '">Erledigt</button><button class="btn ghost sm" data-edit="' + t.id + '">✎</button></div>' }
+      h += '<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><button class="btn ghost sm" id="gadd">＋ Aufgabe</button><button class="btn ghost sm" id="ged">Bearbeiten</button><button class="btn ghost sm" id="gdl" style="color:#ff5a5f">Löschen</button></div>'
+      c.innerHTML = h
+      $('#gx', c).onclick = () => { m.remove(); render() }
+      c.querySelectorAll('[data-done]').forEach((b) => (b.onclick = async () => { const o = await form('Erledigt am', [{ id: 'd', label: 'Datum', type: 'date', value: isoDay(Date.now()) }], 'Speichern'); if (!o || !o.d) return; setSet(() => { it2.tasks.find((t) => t.id === b.dataset.done).last = o.d }); gearRemind(); draw() }))
+      c.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = async () => { const t = it2.tasks.find((x) => x.id === b.dataset.edit); const o = await form('Aufgabe bearbeiten', [{ id: 'n', label: 'Name', value: t.name }, { id: 'm', label: 'Intervall in Monaten (0 = keins)', type: 'number', value: String(t.months || 0) }, { id: 'h', label: 'Intervall in Flugstunden (nur Schirm, 0 = keins)', type: 'number', value: String(t.hours || 0) }, { id: 'l', label: 'Zuletzt erledigt', type: 'date', value: t.last || '' }, { id: 'rm', label: 'Zum Löschen hier „löschen“ eintragen' }], 'Speichern'); if (!o) return; setSet(() => { if (norm(o.rm) === 'loschen') it2.tasks = it2.tasks.filter((x) => x !== t); else { t.name = o.n || t.name; t.months = Math.max(0, Math.round(+o.m) || 0); t.hours = Math.max(0, +o.h || 0); t.last = o.l } }); gearRemind(); draw() }))
+      $('#gadd', c).onclick = async () => { const o = await form('Neue Aufgabe', [{ id: 'n', label: 'Name (z. B. Leinen vermessen)' }, { id: 'm', label: 'Intervall in Monaten', type: 'number', value: '12' }, { id: 'l', label: 'Zuletzt erledigt', type: 'date', value: isoDay(Date.now()) }], 'Hinzufügen'); if (!o || !o.n) return; setSet(() => { it2.tasks.push({ id: 't' + Date.now(), name: o.n, months: Math.max(0, Math.round(+o.m) || 0), hours: 0, last: o.l }) }); gearRemind(); draw() }
+      $('#ged', c).onclick = async () => { const o = await form('Ausrüstung bearbeiten', [{ id: 'name', label: 'Bezeichnung', value: it2.name }, { id: 'bought', label: 'Angeschafft am', type: 'date', value: it2.bought || '' }, { id: 'note', label: 'Notiz', value: it2.note || '' }], 'Speichern'); if (!o || !o.name) return; setSet(() => { it2.name = o.name; it2.bought = o.bought; it2.note = o.note }); gearRemind(); draw() }
+      $('#gdl', c).onclick = async () => { if (!(await ask('„' + it2.name + '“ samt Wartungsplan löschen?', 'Löschen', true))) return; setSet((s) => { s.gear = (s.gear || []).filter((x) => x.id !== id) }); gearRemind(); m.remove(); render() }
+    }
+    draw()
+  }
+  function viewGear(v) {
+    v.appendChild(el('<p class="dim" style="margin:4px 0 12px">Deine Ausrüstung mit Anschaffungsdatum und Wartungsplan. Die App erinnert dich 14 Tage vor und am Tag der Fälligkeit, auch wenn sie geschlossen ist. Fristen sind Voreinstellungen – bitte nach den Vorgaben des Herstellers anpassen.</p>'))
+    const b = el('<button class="btn" style="width:100%;margin-bottom:12px">＋ Ausrüstung hinzufügen</button>'); b.onclick = gearAdd; v.appendChild(b)
+    const al = gearAlerts()
+    if (al.length) v.appendChild(el('<div class="card"><b>Fällig</b>' + al.map((x) => '<div class="dim" style="margin-top:4px"><span style="color:' + (x.state === 'over' ? 'var(--down)' : '#ffb703') + '">▲</span> ' + esc(x.it.name) + ': ' + esc(x.t.name) + ' – ' + x.txt + '</div>').join('') + '</div>'))
+    if (!GEAR().length) { v.appendChild(el('<div class="empty">Noch nichts eingetragen.</div>')); return }
+    for (const it of GEAR()) {
+      const st = stateOf(it), nxt = (it.tasks || []).map((t) => ({ t, o: taskState(it, t) })).filter((x) => x.o.dueMs).sort((x, y) => x.o.dueMs - y.o.dueMs)[0]
+      const r = el('<button class="mrow" style="width:100%;text-align:left"><i style="color:' + (st === 'over' ? 'var(--down)' : st === 'soon' ? '#ffb703' : 'var(--up)') + '">●</i><div style="flex:1"><b>' + esc(it.name) + '</b><div class="dim" style="font-size:13px">' + GEAR_TYPES[it.type] + (it.bought ? ' · seit ' + new Date(it.bought + 'T12:00:00').toLocaleDateString('de-DE', { month: '2-digit', year: 'numeric' }) : '') + (it.type === 'wing' ? ' · ' + num(gearHours(it), 0) + ' h' : '') + (nxt ? '<br>' + esc(nxt.t.name) + ' ' + dueTxt(it, nxt.t) : '') + '</div></div></button>')
+      r.onclick = () => gearDetail(it.id); v.appendChild(r)
+    }
+  }
+
   const b64 = (txt) => btoa(unescape(encodeURIComponent(txt)))
   const share = (name, mime, b64s) => { if (window.Android && Android.shareFile) Android.shareFile(name, mime, b64s); else toast('Teilen geht nur in der Android-App') }
   const hmm = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
@@ -439,6 +509,7 @@
     const row = (ic, t, sub, fn) => { const b = el('<button class="mrow"><i>' + ic + '</i><b>' + t + '</b><span>' + sub + '</span></button>'); b.onclick = fn; v.appendChild(b) }
     row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
     row('⛰', 'Platzdatenbank', (window.FBSites && FBSites.count() ? FBSites.count() + ' Plätze' : 'Start- und Landeplätze laden'), () => { tab = 'sitedb'; render() })
+    row('🛠', 'Ausrüstung und Wartung', gearSub(), () => { tab = 'gear'; render() })
     row('✎', 'Flug von Hand eintragen', 'ohne GPS, z. B. ältere Flüge', manualFlight)
     row('▤', 'Flugbuch als PDF', 'speichern, drucken oder teilen', () => exportPdf(false))
     row('⇧', 'Flugbuch-PDF teilen', 'per Mail, WhatsApp, Cloud …', () => exportPdf(true))
@@ -448,12 +519,14 @@
   }
 
   function viewStart(v) {
+    const gal = gearAlerts()
     const live = recLive(), now = new Date(), yr = now.getFullYear()
     const can = window.Android && Android.recStart
     const hero = el('<div class="cockpit' + (live ? ' live' : '') + '"><div class="ck-t">' + (live ? 'Aufzeichnung läuft' : 'Bereit zum Fliegen') + '</div><div class="ck-s">' + (live ? 'Tippen für das Cockpit' : can ? 'GPS, Höhe und Vario – auch bei gesperrtem Bildschirm.' : 'Aufzeichnen geht in der Android-App.') + '</div>' +
       (can ? '<button class="go"><i></i>' + (live ? 'Zum Cockpit' : 'Flug aufzeichnen') + '</button>' : '') + '</div>')
     if (can) $('.go', hero).onclick = openRec
     v.appendChild(hero)
+    if (gal.length) { const gc = el('<div class="card" style="border:1px solid #ffb70388"><b>🛠 Wartung fällig</b>' + gal.slice(0, 4).map((x) => '<div class="dim" style="margin-top:4px"><span style="color:' + (x.state === "over" ? "var(--down)" : "#ffb703") + '">▲</span> ' + esc(x.it.name) + ': ' + esc(x.t.name) + ' – ' + x.txt + '</div>').join('') + '</div>'); gc.onclick = () => { tab = 'gear'; render() }; v.appendChild(gc) }
     if (!mem.length) { v.appendChild(el('<div class="empty"><div class="big">Noch keine Flüge</div><p>Zeichne deinen ersten Flug auf oder importiere IGC- und GPX-Dateien über ⚙.</p></div>')); return }
     const ly = mem.filter((r) => new Date(r.summary.takeoffTimeMs).getFullYear() === yr)
     const P = FBCore.Stats.between(ly, 0, 9e15), A = FBCore.Stats.between(mem, 0, 9e15)
@@ -880,7 +953,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'sitedb' || tab === 'more')) { tab = tab === 'trips' || tab === 'sitedb' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
+  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'more')) { tab = tab === 'trips' || tab === 'sitedb' || tab === 'gear' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }
@@ -1253,5 +1326,5 @@
 
   // ---------- Start ----------
   document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { if (b.dataset.tab === 'rec') { if (window.Android && Android.recStart) openRec(); else toast('Aufzeichnen geht nur in der Android-App'); return } tab = b.dataset.tab; render() }))
-  open().then(loadAll).then(() => (window.FBSites ? FBSites.init() : 0)).then(() => { render(); syncMT(true) }).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
+  open().then(loadAll).then(() => (window.FBSites ? FBSites.init() : 0)).then(() => { render(); gearRemind(); syncMT(true) }).catch((e) => { $('#view').textContent = 'Speicherfehler: ' + e })
 })()

@@ -463,6 +463,23 @@ public class MainActivity extends Activity {
             RecorderService.count = 0; RecorderService.vario = 0;
         }
 
+        /** Erinnerung zu einem Zeitpunkt (ms seit 1970) ansetzen; gleiche id überschreibt. at <= 0 löscht. */
+        @JavascriptInterface
+        public void remind(int id, String title, String text, double at) {
+            try {
+                android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+                Intent i = new Intent(MainActivity.this, ReminderReceiver.class);
+                i.putExtra("id", id); i.putExtra("title", title); i.putExtra("text", text);
+                android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(MainActivity.this, id, i, android.app.PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0));
+                am.cancel(pi);
+                if (at > System.currentTimeMillis()) {
+                    if (android.os.Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, (long) at, pi); else am.set(android.app.AlarmManager.RTC_WAKEUP, (long) at, pi);
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 4);
+                }
+            } catch (Exception ignored) { }
+        }
+
         /** Datei über das Teilen-Menü weitergeben (WhatsApp, Mail, Cloud …). */
         @JavascriptInterface
         public void shareFile(final String name, final String mime, final String base64) {
