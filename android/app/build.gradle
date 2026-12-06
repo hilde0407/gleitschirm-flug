@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
+def appVersion = '1.0.0'
+
 android {
     namespace 'de.gleitschirm.flugbuch'
     compileSdk 34
@@ -10,8 +12,10 @@ android {
         applicationId 'de.gleitschirm.flugbuch'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.1.0'
+        // Einzige Stelle für die Version: appVersion oben pflegen (MAJOR.MINOR.PATCH); versionCode folgt daraus.
+        // Neue Funktion: MINOR erhöhen; Fehlerbehebung: PATCH; größerer Umbau: MAJOR. Dazu Eintrag in assets/www/js/changelog.js.
+        versionName appVersion
+        versionCode appVersion.tokenize('.').with { (it[0] as int) * 10000 + (it[1] as int) * 100 + (it[2] as int) }
     }
 
     // Fester Testschlüssel im Repository: Updates lassen sich so über frühere Testbauten installieren.

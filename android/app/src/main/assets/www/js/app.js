@@ -586,6 +586,13 @@
     draw()
   }
 
+  const appVer = () => { try { return (window.Android && Android.appVersion && Android.appVersion()) || (window.FB_CHANGES && FB_CHANGES[0].v) || '' } catch (e) { return '' } }
+  function openChanges() {
+    const m = el('<div class="modal" style="align-items:flex-start"><div class="card" id="chcard"></div></div>'); document.body.appendChild(m)
+    const c = $('#chcard', m)
+    c.innerHTML = '<div class="row sp"><b style="font-size:1.15rem">Flugbuch ' + esc(appVer()) + '</b><span class="dim">Was ist neu</span></div>' + (window.FB_CHANGES || []).map((x) => '<div style="margin-top:14px"><b>Version ' + esc(x.v) + '</b> <span class="dim">· ' + fmtDate(dayMs(x.d)) + '</span><ul style="margin:6px 0 0 18px;padding:0">' + x.t.map((t) => '<li style="margin:4px 0">' + esc(t) + '</li>').join('') + '</ul></div>').join('') + '<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" id="chok">Schließen</button></div>'
+    $('#chok', c).onclick = () => m.remove()
+  }
   function viewMore(v) {
     const sec = (t) => v.appendChild(el('<div class="dim" style="margin:18px 4px 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase">' + t + '</div>'))
     const row = (ic, t, sub, fn) => { const b = el('<button class="mrow"><i>' + ic + '</i><b>' + t + '</b><span>' + sub + '</span></button>'); b.onclick = fn; v.appendChild(b) }
@@ -605,6 +612,8 @@
     row('⚠', 'Lufträume', airSub(), openAir)
     sec('Sicherung')
     row('☁', 'Meine Touren und Sicherung', 'abgleichen, sichern, einlesen', () => openMT())
+    sec('Über')
+    row('ℹ', 'Version ' + appVer(), 'Was ist neu', openChanges)
     v.appendChild(el('<p class="dim" style="margin-top:22px;font-size:13px">Alle Flüge und Orte bleiben auf deinem Handy. Das Internet braucht die App nur für Karten, Gelände, Wetter, Platzdaten und – wenn du es startest – Meine Touren.</p>'))
   }
   function pdfChoice() {

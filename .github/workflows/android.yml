@@ -48,4 +48,4 @@ jobs:
         run: |
           gh release delete testbau --yes --cleanup-tag || true
           gh release create testbau Flugbuch.apk --prerelease --target "$GITHUB_SHA" \
-            --title "Testbau" --notes "Automatischer Testbau von $(git log -1 --pretty=%s)"
+            --title "Testbau $(sed -n "s/^def appVersion = '\(.*\)'/\1/p" android/app/build.gradle)" --notes "Version $(sed -n "s/^def appVersion = '\(.*\)'/\1/p" android/app/build.gradle): $(git log -1 --pretty=%s)"

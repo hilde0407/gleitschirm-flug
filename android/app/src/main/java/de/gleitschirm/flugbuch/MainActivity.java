@@ -427,6 +427,12 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) { }
         }
 
+        /** Versionsname der installierten App */
+        @JavascriptInterface
+        public String appVersion() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+        }
+
         /** Lufträume der Umgebung für die Warnung: JSON-Liste [{n, sev, lo:[m,agl], hi:[m,agl], b:[lat0,lon0,lat1,lon1], r:[lat,lon,...]}] */
         @JavascriptInterface
         public int airSet(String json) {
