@@ -1262,6 +1262,7 @@
       up: SV('<path d="M3 19l6.5-10 4 6 2.5-3.5L21 19z"/><path d="M18 3v5M15.5 5.5L18 3l2.5 2.5"/>'),
       down: SV('<path d="M3 19l6.5-10 4 6 2.5-3.5L21 19z"/><path d="M18 8V3M15.5 5.5L18 8l2.5-2.5"/>'),
       sat: SV('<path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5"/>'),
+      more: SV('<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>'), help: SV('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17v.2"/>'),
       rec: SV('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.6" fill="currentColor"/>'), stop: SV('<rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor"/>')
     }
     const tb = (ic, lab, title) => { const b = el('<button class="v3b" title="' + title + '"><span class="ic">' + ic + '</span><small>' + lab + '</small></button>'); return b }
@@ -1283,10 +1284,18 @@
     const tTxt = () => { tempoB.textContent = tempo + '×'; tl.textContent = '⏩ Tempo ' + tempo + '×' }
     tTxt()
     const line1 = el('<div class="v3l1"></div>'); line1.append(play, sl, tempoB)
-    const sepE = () => el('<i class="v3sep"></i>')
-    const tools = el('<div class="v3tools"></div>'); tools.append(ou, pv, cm, sepE(), zi, zo, reset, sepE(), hi, lo, sat, sepE(), vid)
-    const row = el('<div class="v3pad"></div>'); row.append(line1, tw, tools); body.appendChild(row)
-    const help = el('<div class="dim v3help">Ziehen = drehen · zwei Finger = zoomen · Kamera: Tippen = nächste Einstellung · Zahl rechts = Tempo · grün steigt, rot sinkt</div>'); body.appendChild(help)
+    const mb = tb(IC.more, 'Mehr', 'Weitere Einstellungen'), hp = tb(IC.help, 'Hilfe', 'Bedienung erklären')
+    const seg = el('<div class="v3seg"></div>'); seg.append(ou, pv, cm)
+    const modes = el('<div class="v3modes"></div>'); modes.append(seg, mb)
+    const sheet = el('<div class="v3sheet" hidden></div>'); sheet.append(hi, lo, sat, reset, vid, hp)
+    const bar = el('<div class="v3bar"></div>'); bar.append(sheet, tw, modes, line1); wrap.appendChild(bar)
+    const hint = el('<div class="v3hint" hidden>Ziehen = drehen · zwei Finger = zoomen · Doppeltipp = Ansicht zurücksetzen · Tipp aufs Bild = Bedienung ein/aus · grün steigt, rot sinkt</div>'); wrap.appendChild(hint)
+    let hintT = null
+    const showHint = () => { hint.hidden = false; clearTimeout(hintT); hintT = setTimeout(() => (hint.hidden = true), 6000) }
+    hint.onclick = () => { hint.hidden = true }
+    try { if (!localStorage.getItem('fb_h3')) { localStorage.setItem('fb_h3', '1'); setTimeout(showHint, 800) } } catch (e) {}
+    mb.onclick = () => { poke(); sheet.hidden = !sheet.hidden; mb.classList.toggle('on', !sheet.hidden) }
+    hp.onclick = () => { poke(); showHint() }
     let v = null, token = cur
     const wire = (view, terrain) => {
       cur.v3 = view
@@ -1345,27 +1354,33 @@
       v.setPos(s.takeoffIdx); v.speed = tempo; mr.start(1000); v.play(true); play.innerHTML = IC.pause
       toast('Aufnahme läuft …')
     }
-    // Vollbild: Ansicht füllt den ganzen Bildschirm, Bedienung liegt unten darüber und verschwindet nach ein paar Sekunden
-    let fs = false, bar = null, hideT = null
+    // Vollbild: Ansicht füllt den ganzen Bildschirm. Die Bedienung liegt immer über dem Bild; Tipp aufs Bild blendet sie ein/aus, im Vollbild auch nach ein paar Sekunden
+    let fs = false, hideT = null
     const ICO_FS = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>', ICO_X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
     const fsb = el('<button class="v3ic" title="Vollbild"></button>'); fsb.innerHTML = ICO_FS; wrap.appendChild(fsb)
-    const showCtl = () => { if (bar) bar.classList.remove('off'); fsb.classList.remove('off') }
+    const showCtl = () => { bar.classList.remove('off'); fsb.classList.remove('off') }
+    const hideCtl = () => { bar.classList.add('off'); fsb.classList.add('off'); sheet.hidden = true; mb.classList.remove('on') }
     function poke() { // Bedienung zeigen und Ausblend-Zeit neu starten (nur im Vollbild)
       showCtl(); clearTimeout(hideT)
-      if (fs) hideT = setTimeout(() => { if (bar) bar.classList.add('off'); fsb.classList.add('off') }, 3500)
+      if (fs) hideT = setTimeout(hideCtl, 4000)
     }
-    wrap.addEventListener('pointerdown', () => poke(), true)
+    // Tipp aufs Bild: Bedienung ein/aus (Kamerafahrt: nur einblenden, dort schaltet der Tipp die Kameraeinstellung); Doppeltipp: Ansicht zurücksetzen
+    let tapS = null, lastTap = 0
+    wrap.addEventListener('pointerdown', (e) => { tapS = e.target.closest('.v3bar,.v3ic,.v3hint') ? null : { x: e.clientX, y: e.clientY, t: Date.now() } }, true)
+    wrap.addEventListener('pointerup', (e) => {
+      const t0 = tapS; tapS = null
+      if (!t0 || Date.now() - t0.t > 350 || Math.abs(e.clientX - t0.x) > 10 || Math.abs(e.clientY - t0.y) > 10) return
+      const now = Date.now(), dbl = now - lastTap < 320; lastTap = dbl ? 0 : now
+      if (dbl && v && v.getMode && v.getMode() === 'orbit') v.resetView()
+      if (v && v.getMode && v.getMode() === 'cine') return poke()
+      if (bar.classList.contains('off')) poke(); else { clearTimeout(hideT); hideCtl() }
+    }, true)
     const setFs = (on) => {
       if (on === fs) return
       fs = on; cur.fs3d = on; clearTimeout(hideT)
-      if (on) {
-        wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); wrap.appendChild(bar); bar.append(row)
-        fsb.innerHTML = ICO_X; fsb.title = 'Vollbild beenden'
-      } else {
-        wrap.classList.remove('v3fs'); body.insertBefore(row, help)
-        if (bar) bar.remove(); bar = null; fsb.innerHTML = ICO_FS; fsb.title = 'Vollbild'; showCtl()
-      }
-      poke()
+      wrap.classList.toggle('v3fs', on)
+      fsb.innerHTML = on ? ICO_X : ICO_FS; fsb.title = on ? 'Vollbild beenden' : 'Vollbild'
+      showCtl(); poke()
       requestAnimationFrame(() => { if (v) v.resize() }); setTimeout(() => { if (v) v.resize() }, 250)
     }
     fsb.onclick = () => setFs(!fs)
