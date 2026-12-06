@@ -1,5 +1,6 @@
 // Änderungsprotokoll der App (neueste Version zuerst). Bei jeder Änderung hier ergänzen und versionName in android/app/build.gradle anpassen.
 window.FB_CHANGES = [
+  { v: '1.0.1', d: '2026-12-06', t: ['Windkarte: Wind-Knopf zeigt klar, ob die Funktion an ist (blau gefüllt, Schalter, Beschriftung „Wind an“)'] },
   { v: '1.0.0', d: '2026-12-06', t: [
     'Notfallkarte auf dem Sperrbildschirm während der Aufzeichnung (Pilot, Lizenz, Notfallkontakte mit Anruf-Knopf, Versicherung)',
     'Vorflug-Check mit den offiziellen Checklisten: Vorflugcheck und 5-Punkte-Startcheck',

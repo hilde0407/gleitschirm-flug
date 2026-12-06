@@ -984,7 +984,8 @@
     // Windkarte (Strömungslinien wie bei Windy)
     const wl = new FBWind.Layer(wrap, m, async (u) => { const r = await http({ url: u, method: 'GET', headers: { Accept: 'application/json' } }); if (r.status !== 200) throw new Error('HTTP ' + r.status); return JSON.parse(r.body) }, { level: jget('fb_windlv', '10m') })
     windL = wl
-    const wb = el('<button class="btn ghost sm">Wind</button>'); zb.append(a, b, sb2, wb); v.appendChild(zb)
+    const WIC = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h7a3 3 0 1 1-3 3"/></svg>'
+    const wb = el('<button class="btn ghost sm windbtn" aria-pressed="false">' + WIC + '<span>Wind</span><i class="wsw"></i></button>'); zb.append(a, b, sb2, wb); v.appendChild(zb)
     const wp = el('<div class="card windp" hidden></div>'); v.appendChild(wp)
     wp.innerHTML = '<div class="row" style="gap:6px;flex-wrap:wrap" id="wlv"></div><div class="row sp" style="margin-top:8px"><b id="wtm">…</b><span class="dim" id="wms"></span></div><input type="range" id="wsl" min="0" max="0" value="0"><div class="wl">' + FBWind.SCALE.map((c) => '<i style="background:' + c[1] + '"></i>').join('') + '</div><div class="wlt"><span>0</span><span>5</span><span>10</span><span>15</span><span>20</span><span>30</span><span>40+ km/h</span></div><div class="dim" style="font-size:11px;margin-top:8px">Wettermodell (Open-Meteo), Raster über den Kartenausschnitt. Höhenwind gilt für Druckflächen (ca. 1500 m bzw. 3000 m über Meer). Karte antippen: Wind an dieser Stelle. Keine Flugfreigabe.</div>'
     const lv = $('#wlv', wp), wsl = $('#wsl', wp), wtm = $('#wtm', wp), wms = $('#wms', wp)
@@ -996,7 +997,7 @@
       if (st.times) { wTimes = st.times; wsl.min = st.i0; wsl.max = Math.min(st.n - 1, st.i0 + 36); wsl.value = st.hour; wtm.textContent = FBWind.label(wTimes[st.hour]) + ' Uhr' }
     }
     wsl.oninput = () => { wl.setHour(+wsl.value); if (wTimes) wtm.textContent = FBWind.label(wTimes[+wsl.value]) + ' Uhr' }
-    const wOn = (b) => { wl.setOn(b); wp.hidden = !b; wb.classList.toggle('on', b); jset('fb_wind', b) }
+    const wOn = (b) => { wl.setOn(b); wp.hidden = !b; wb.classList.toggle('on', b); wb.setAttribute('aria-pressed', b); wb.querySelector('span').textContent = b ? 'Wind an' : 'Wind'; jset('fb_wind', b) }
     wb.onclick = () => wOn(!wl.isOn())
     if (jget('fb_wind', false)) requestAnimationFrame(() => wOn(true))
     requestAnimationFrame(() => {
