@@ -401,6 +401,19 @@
   const gearSub = () => { const al = gearAlerts().length, n = GEAR().length; return n ? n + ' Teile' + (al ? ' · ' + al + ' fällig' : '') : 'Schirm, Gurtzeug, Rettung …' }
   // ----- Pilot -----
   const PILOT = () => SET().pilot || {}
+  /** Notfallkarte für die Aufzeichnung (Sperrbildschirm); null = nicht freigegeben */
+  const cardData = () => {
+    const ro = jget('fb_rec', {}); if (ro.lock === false) return null
+    const p = PILOT(), L = [], calls = []
+    if (p.n) L.push('Pilot: ' + p.n + (p.b ? ' (geb. ' + fmtDate(dayMs(p.b)) + ')' : ''))
+    if (p.l || p.lt) L.push('Lizenz: ' + [p.lt, p.l].filter(Boolean).join(' ') + (p.v ? ' · ' + p.v : ''))
+    if (ro.lkMed !== false && p.ei) L.push('Notfallinfo: ' + p.ei)
+    for (const [n, t] of [[p.en, p.ep], [p.en2, p.ep2]]) { if (t) { L.push('Notfallkontakt: ' + (n || '') + ' ' + t); calls.push({ n: n || 'Kontakt', p: t }) } else if (n) L.push('Notfallkontakt: ' + n) }
+    if (p.ins) L.push('Haftpflicht: ' + p.ins + (p.ip ? ' · ' + p.ip : ''))
+    if (p.pn) L.push(p.pn)
+    return L.length ? { lines: L, calls } : null
+  }
+  const pushCard = () => { try { window.Android && Android.recOpts && Android.recOpts(JSON.stringify({ card: cardData() })) } catch (e) { /* egal */ } }
   const pilotSub = () => { const p = PILOT(); return p.n ? p.n + (p.l ? ' · Lizenz ' + p.l : '') : 'Name, Lizenz, Versicherung, Notfall' }
   const dayMs = (iso) => new Date(iso + 'T12:00:00').getTime()
   const PDATES = [['mv', 'Vereins-/DHV-Mitgliedschaft'], ['iv', 'Haftpflichtversicherung'], ['lv', 'Lizenz / Gesundheit']]
@@ -412,10 +425,10 @@
   async function pilotEdit(part) {
     const p = PILOT(), f = part === 1
       ? [{ id: 'n', label: 'Name', value: p.n || '' }, { id: 'b', label: 'Geburtsdatum', type: 'date', value: p.b || '' }, { id: 'l', label: 'Lizenznummer', value: p.l || '' }, { id: 'lt', label: 'Lizenzart (z. B. A-Schein, B-Schein, Tandem)', value: p.lt || '' }, { id: 'ld', label: 'Lizenz ausgestellt am', type: 'date', value: p.ld || '' }, { id: 'lv', label: 'Lizenz/Gesundheit gültig bis (Erinnerung)', type: 'date', value: p.lv || '' }, { id: 'v', label: 'Verein / Verband', value: p.v || '' }, { id: 'mv', label: 'Mitgliedschaft gültig bis (Erinnerung)', type: 'date', value: p.mv || '' }, { id: 's', label: 'Flugschule', value: p.s || '' }]
-      : [{ id: 'ins', label: 'Haftpflichtversicherung (Gesellschaft)', value: p.ins || '' }, { id: 'ip', label: 'Policen-Nr.', value: p.ip || '' }, { id: 'iv', label: 'Versicherung gültig bis (Erinnerung)', type: 'date', value: p.iv || '' }, { id: 'en', label: 'Notfallkontakt (Name)', value: p.en || '' }, { id: 'ep', label: 'Notfallkontakt (Telefon)', type: 'tel', value: p.ep || '' }, { id: 'ei', label: 'Notfallinfo (z. B. Blutgruppe, Allergien)', value: p.ei || '' }, { id: 'pn', label: 'Weitere Notiz', value: p.pn || '' }]
+      : [{ id: 'ins', label: 'Haftpflichtversicherung (Gesellschaft)', value: p.ins || '' }, { id: 'ip', label: 'Policen-Nr.', value: p.ip || '' }, { id: 'iv', label: 'Versicherung gültig bis (Erinnerung)', type: 'date', value: p.iv || '' }, { id: 'en', label: 'Notfallkontakt (Name)', value: p.en || '' }, { id: 'ep', label: 'Notfallkontakt (Telefon)', type: 'tel', value: p.ep || '' }, { id: 'en2', label: 'Zweiter Notfallkontakt (Name)', value: p.en2 || '' }, { id: 'ep2', label: 'Zweiter Notfallkontakt (Telefon)', type: 'tel', value: p.ep2 || '' }, { id: 'ei', label: 'Notfallinfo (z. B. Blutgruppe, Allergien)', value: p.ei || '' }, { id: 'pn', label: 'Weitere Notiz', value: p.pn || '' }]
     const o = await form(part === 1 ? 'Pilot: Person und Lizenz' : 'Pilot: Versicherung und Notfall', f, 'Speichern')
     if (!o) return
-    setSet((s) => { s.pilot = Object.assign({}, s.pilot || {}, o) }); gearRemind(); render()
+    setSet((s) => { s.pilot = Object.assign({}, s.pilot || {}, o) }); gearRemind(); pushCard(); render()
   }
   function viewPilot(v) {
     const p = PILOT(), row = (l, t) => (t ? '<div class="row sp" style="padding:6px 0;border-bottom:1px solid #ffffff14"><span class="dim">' + l + '</span><b style="text-align:right">' + esc(t) + '</b></div>' : '')
@@ -423,7 +436,7 @@
     const al = pilotAlerts(); if (al.length) v.appendChild(el('<div class="card" style="border:1px solid #ffb70388"><b>Fällig</b>' + al.map((x) => '<div class="dim" style="margin-top:4px"><span style="color:' + (x.state === 'over' ? 'var(--down)' : '#ffb703') + '">▲</span> ' + esc(x.t.name) + ' – ' + x.txt + '</div>').join('') + '</div>'))
     const hrs = mem.reduce((x, r) => x + r.summary.durationS, 0) / 3600
     const c1 = el('<div class="card"><div class="row sp"><b>Person und Lizenz</b><button class="btn ghost sm" id="pe1">Bearbeiten</button></div>' + (row('Name', p.n) + row('Geburtsdatum', dt(p.b)) + row('Lizenznummer', p.l) + row('Lizenzart', p.lt) + row('Ausgestellt', dt(p.ld)) + row('Gültig bis', dt(p.lv)) + row('Verein / Verband', p.v) + row('Mitglied bis', dt(p.mv)) + row('Flugschule', p.s) || '<div class="dim" style="margin-top:8px">Noch nichts eingetragen.</div>') + '<div class="dim" style="margin-top:8px;font-size:13px">' + mem.length + ' Flüge · ' + num(hrs, 1) + ' Flugstunden im Flugbuch</div></div>')
-    const c2 = el('<div class="card"><div class="row sp"><b>Versicherung und Notfall</b><button class="btn ghost sm" id="pe2">Bearbeiten</button></div>' + (row('Versicherung', p.ins) + row('Policen-Nr.', p.ip) + row('Gültig bis', dt(p.iv)) + row('Notfallkontakt', p.en) + row('Telefon', p.ep) + row('Notfallinfo', p.ei) + row('Notiz', p.pn) || '<div class="dim" style="margin-top:8px">Noch nichts eingetragen.</div>') + '</div>')
+    const c2 = el('<div class="card"><div class="row sp"><b>Versicherung und Notfall</b><button class="btn ghost sm" id="pe2">Bearbeiten</button></div>' + (row('Versicherung', p.ins) + row('Policen-Nr.', p.ip) + row('Gültig bis', dt(p.iv)) + row('Notfallkontakt', p.en) + row('Telefon', p.ep) + row('2. Kontakt', p.en2) + row('2. Telefon', p.ep2) + row('Notfallinfo', p.ei) + row('Notiz', p.pn) || '<div class="dim" style="margin-top:8px">Noch nichts eingetragen.</div>') + '</div>')
     v.append(c1, c2)
     $('#pe1', c1).onclick = () => pilotEdit(1); $('#pe2', c2).onclick = () => pilotEdit(2)
     v.appendChild(el('<p class="dim" style="font-size:13px">Die Daten bleiben auf deinem Handy, sind in der Sicherung enthalten und erscheinen im Flugbuch-PDF. Läuft Mitgliedschaft, Versicherung oder Lizenz in 30 Tagen ab, erinnert dich die App.</p>'))
@@ -1519,8 +1532,8 @@
       if (st.age < 5000 && st.lat) { lastPt = [st.lat, st.lon]; const l = trail[trail.length - 1]; if (!l || Math.abs(l[0] - st.lat) + Math.abs(l[1] - st.lon) > 0.00004) trail.push(lastPt); if (follow) tmap.setView(st.lat, st.lon) ; else tmap.draw() }
     }
     // Töne und Höhenwarnung (bleibt beim Neuzeichnen der Aufzeichnungsansicht stehen)
-    const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true, airOn: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
-    const pushOpts = () => { try { localStorage.setItem('fb_rec', JSON.stringify(RO)) } catch (e) { /* egal */ } try { window.Android && Android.recOpts && Android.recOpts(JSON.stringify(RO)) } catch (e) { /* egal */ } }
+    const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true, airOn: true, lock: true, lkMed: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
+    const pushOpts = () => { try { localStorage.setItem('fb_rec', JSON.stringify(RO)) } catch (e) { /* egal */ } try { window.Android && Android.recOpts && Android.recOpts(JSON.stringify(Object.assign({}, RO, { card: cardData() }))) } catch (e) { /* egal */ } }
     const so = el('<div class="card" id="rset"><b>Töne und Warnungen</b>' +
       '<label class="row sp" style="margin-top:10px"><span>Vario-Töne</span><input type="checkbox" id="osnd"></label>' +
       '<label style="margin-top:8px">Lautstärke <span class="dim" id="ovolv"></span></label><input type="range" id="ovol" min="10" max="100" step="5">' +
@@ -1530,19 +1543,22 @@
       '<label style="margin-top:8px">Höhenwarnung: Untergrenze (m MSL, 0 = aus)</label><input type="number" id="ofl" inputmode="numeric" min="0" step="50">' +
       '<label class="row sp" style="margin-top:10px"><span>Vibration bei Höhenwarnung</span><input type="checkbox" id="ovi"></label>' +
       '<label class="row sp" style="margin-top:10px"><span>Luftraumwarnung</span><input type="checkbox" id="oair"></label>' +
+      '<label class="row sp" style="margin-top:10px"><span>Notfallkarte auf dem Sperrbildschirm</span><input type="checkbox" id="olk"></label>' +
+      '<label class="row sp" style="margin-top:6px"><span>… mit Notfallinfo (Blutgruppe, Allergien)</span><input type="checkbox" id="olm"></label>' +
+      '<div class="dim" style="font-size:12px;margin-top:4px">Zeigt Pilot, Lizenz, Notfallkontakte (mit Anruf-Knopf) und Versicherung, solange aufgezeichnet wird. Jeder, der das Handy in der Hand hat, kann das ohne Entsperren lesen. Daten unter Mehr › Pilot. In den Handy-Einstellungen muss für den Sperrbildschirm „Alle Benachrichtigungsinhalte“ gewählt sein.</div>' +
       '<div class="row" style="margin-top:10px;gap:8px"><button class="btn ghost sm" id="otu">▲ Steigen testen</button><button class="btn ghost sm" id="otd">▼ Sinken testen</button></div>' +
       '<div class="dim" style="font-size:13px;margin-top:10px" id="obaro"></div>' +
       '<div class="dim" style="font-size:12px;margin-top:6px">Die Höhen- und Luftraumwarnung nutzen die GPS-Höhe. Luftraumdaten (OpenAIP) lädst du unter ⚙ Lufträume; ohne Gewähr, kein Ersatz für Flugvorbereitung.</div></div>')
     d.appendChild(so)
     const sync = () => {
       $('#osnd', so).checked = RO.snd; $('#ovol', so).value = RO.vol; $('#ocl', so).value = RO.climb; $('#osk', so).value = RO.sink
-      $('#oce', so).value = RO.ceil || ''; $('#ofl', so).value = RO.floor || ''; $('#ovi', so).checked = RO.vibe; $('#oair', so).checked = RO.airOn
+      $('#oce', so).value = RO.ceil || ''; $('#ofl', so).value = RO.floor || ''; $('#ovi', so).checked = RO.vibe; $('#oair', so).checked = RO.airOn; $('#olk', so).checked = RO.lock !== false; $('#olm', so).checked = RO.lkMed !== false; $('#olm', so).disabled = RO.lock === false
       $('#ovolv', so).textContent = RO.vol + ' %'; $('#oclv', so).textContent = '+' + (+RO.climb).toFixed(1) + ' m/s'; $('#oskv', so).textContent = (+RO.sink).toFixed(1) + ' m/s'
     }
     sync(); pushOpts()
     const bind = (id, key, conv) => { $(id, so).oninput = (e) => { RO[key] = conv(e.target); sync(); pushOpts() } }
     bind('#osnd', 'snd', (t) => t.checked); bind('#ovol', 'vol', (t) => +t.value); bind('#ocl', 'climb', (t) => +t.value); bind('#osk', 'sink', (t) => +t.value)
-    bind('#oce', 'ceil', (t) => +t.value || 0); bind('#ofl', 'floor', (t) => +t.value || 0); bind('#ovi', 'vibe', (t) => t.checked); bind('#oair', 'airOn', (t) => t.checked)
+    bind('#oce', 'ceil', (t) => +t.value || 0); bind('#ofl', 'floor', (t) => +t.value || 0); bind('#ovi', 'vibe', (t) => t.checked); bind('#oair', 'airOn', (t) => t.checked); bind('#olk', 'lock', (t) => t.checked); bind('#olm', 'lkMed', (t) => t.checked)
     $('#otu', so).onclick = () => { try { Android.recTest(3) } catch (e) { /* egal */ } }
     $('#otd', so).onclick = () => { try { Android.recTest(-3.5) } catch (e) { /* egal */ } }
     try { const s0 = recSt(); $('#obaro', so).textContent = s0.baro ? 'Luftdrucksensor gefunden – das Vario misst damit genauer als per GPS.' : 'Kein Luftdrucksensor gefunden – das Vario wird aus der GPS-Höhe berechnet (träger).' } catch (e) { /* egal */ }

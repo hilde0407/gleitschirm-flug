@@ -45,7 +45,7 @@ public class RecorderService extends Service implements LocationListener, Sensor
     private double groundRef = Double.NaN; private long lastAir = 0;
     static volatile long testUntil = 0; static volatile double testVal = 0;
     static VarioSound sound;
-    private static final String CH = "rec";
+    private static final String CH = "rec2";
 
     private LocationManager lm;
     private FileOutputStream out;
@@ -58,18 +58,55 @@ public class RecorderService extends Service implements LocationListener, Sensor
     private Thread tick;
     private long lastT = 0;
 
+
+    /** Pilotendaten für die Notfallkarte (von der App geliefert), null = nicht freigegeben */
+    static org.json.JSONObject card(Context c) {
+        try { String t = prefs(c).getString("card", null); if (t == null) return null; org.json.JSONObject o = new org.json.JSONObject(t); org.json.JSONArray l = o.optJSONArray("lines"); return l != null && l.length() > 0 ? o : null; } catch (Exception e) { return null; }
+    }
+
+    /** Dauerbenachrichtigung; mit Notfallkarte auch auf dem Sperrbildschirm lesbar (Tippen öffnet die Karte über dem Sperrbildschirm) */
+    static Notification buildNote(Context c) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
+        NotificationChannel ch = new NotificationChannel(CH, "Flugaufzeichnung", NotificationManager.IMPORTANCE_LOW);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(ch);
+        try { nm.deleteNotificationChannel("rec"); } catch (Exception ignored) { }
+        org.json.JSONObject cd = card(c);
+        Notification.Builder b = new Notification.Builder(c, CH).setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setContentTitle("Flugbuch zeichnet auf");
+        int fl = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        if (cd == null) {
+            b.setContentText("Tippen zum Öffnen").setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), fl));
+        } else {
+            try {
+                org.json.JSONArray l = cd.getJSONArray("lines"); StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < l.length(); i++) { if (i > 0) sb.append('\n'); sb.append(l.getString(i)); }
+                b.setContentText(l.getString(0) + " · Tippen: Notfallkarte").setStyle(new Notification.BigTextStyle().bigText(sb.toString()))
+                        .setVisibility(Notification.VISIBILITY_PUBLIC)
+                        .setContentIntent(PendingIntent.getActivity(c, 1, new Intent(c, EmergencyActivity.class), fl));
+                org.json.JSONArray calls = cd.optJSONArray("calls");
+                for (int i = 0; calls != null && i < calls.length() && i < 2; i++) {
+                    org.json.JSONObject k = calls.getJSONObject(i);
+                    Intent dial = new Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(k.optString("p"))));
+                    b.addAction(android.R.drawable.sym_action_call, "Anrufen: " + k.optString("n"), PendingIntent.getActivity(c, 10 + i, dial, fl));
+                }
+            } catch (Exception e) { b.setContentText("Tippen zum Öffnen").setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), fl)); }
+        }
+        return b.build();
+    }
+
+    /** Benachrichtigung neu aufbauen, wenn sich die Notfallkarte ändert */
+    static void refreshNote(Context c) {
+        if (!running) return;
+        try { ((NotificationManager) c.getSystemService(NOTIFICATION_SERVICE)).notify(1, buildNote(c)); } catch (Exception ignored) { }
+    }
+
     static File file(Context c) { return new File(c.getFilesDir(), "rec.csv"); }
 
     @Override
     public int onStartCommand(Intent in, int flags, int id) {
         ctx = getApplicationContext();
         if (running) return START_STICKY;
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(CH, "Flugaufzeichnung", NotificationManager.IMPORTANCE_LOW));
-        PendingIntent pi = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification n = (Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CH) : new Notification.Builder(this))
-                .setContentTitle("Flugbuch zeichnet auf").setContentText("Tippen zum Öffnen")
-                .setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(pi).setOngoing(true).build();
+        Notification n = buildNote(this);
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
         else startForeground(1, n);
         try {

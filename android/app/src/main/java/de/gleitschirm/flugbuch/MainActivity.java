@@ -419,7 +419,9 @@ public class MainActivity extends Activity {
                 if (o.has("floor")) e.putFloat("floor", (float) o.getDouble("floor"));
                 if (o.has("vibe")) e.putBoolean("vibe", o.getBoolean("vibe"));
                 if (o.has("airOn")) e.putBoolean("airOn", o.getBoolean("airOn"));
+                if (o.has("card")) { if (o.isNull("card")) e.remove("card"); else e.putString("card", o.get("card").toString()); }
                 e.apply();
+                RecorderService.refreshNote(getApplicationContext());
                 RecorderService.ctx = getApplicationContext();
                 RecorderService.applyOpts(RecorderService.sound);
             } catch (Exception ignored) { }
