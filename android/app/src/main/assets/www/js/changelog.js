@@ -1,5 +1,6 @@
 // Änderungsprotokoll der App (neueste Version zuerst). Bei jeder Änderung hier ergänzen und versionName in android/app/build.gradle anpassen.
 window.FB_CHANGES = [
+  { v: '1.4.1', d: '2026-12-06', t: ['Aufzeichnung › Sicherheit: Checkliste, Systemprüfung und die Frage „IGC teilen“ nach der Landung lassen sich einzeln ein- und ausschalten'] },
   { v: '1.4.0', d: '2026-12-06', t: ['Windkarte wie bei Windy: weich verlaufende Farbfläche nach Windstärke (violett schwach bis orange/rot stark) mit feinen weißen Strömungslinien, Farblegende in km/h'] },
   { v: '1.3.0', d: '2026-12-06', t: ['Flugprotokoll als PDF pro Flug (eine Seite: Daten, Streckenkarte, Höhenprofil, Pilot) – speichern oder teilen', 'Nach der Landung: Angebot, die IGC-Datei sofort zu teilen (XContest, DHV-XC)', 'Vor der Aufzeichnung: Startcheck und Systemprüfung (GPS, Akku, Berechtigungen); abschaltbar unter Aufzeichnung', 'Notfallkarte zeigt die letzte bekannte Position mit Koordinaten und Kartenlink, Teilen-Knopf'] },
   { v: '1.2.2', d: '2026-12-06', t: ['Windkarte: Animation noch langsamer'] },
