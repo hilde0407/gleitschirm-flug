@@ -95,7 +95,7 @@
     const spawn = (p) => { p.x = Math.random() * W; p.y = Math.random() * H; p.a = 0; p.m = 60 + Math.random() * 100 }
     function reset() {
       size(); ctx.clearRect(0, 0, W, H)
-      const n = Math.min(2200, Math.round(W * H / 220))
+      const n = Math.min(1000, Math.round(W * H / 520))
       parts = []; for (let i = 0; i < n; i++) { const p = {}; spawn(p); p.a = Math.random() * p.m; parts.push(p) }
       buildField()
     }
