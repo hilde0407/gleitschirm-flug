@@ -247,3 +247,4 @@ input[type=checkbox].sw:disabled{opacity:.4}
 .setgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6px 0 4px}
 .setgrid label{font-size:12px;color:var(--dim,#9fb3c8);display:block;margin-bottom:4px}
 .setgrid input{width:100%;box-sizing:border-box}
+.favrow .fdot{flex:none;width:18px;height:18px;border-radius:9px;margin-right:2px;box-shadow:0 0 0 3px #ffffff1c;transition:background .3s}

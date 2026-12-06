@@ -1143,17 +1143,38 @@
   }
 
   /** Favoriten: Wetter, Tagesverlauf, eigene Flüge und Platz-Info je Startplatz automatisch */
+  let favOpen = null
+  const TONE = { ok: ['var(--up)', 'gut'], warn: ['#ffb703', 'Vorsicht'], bad: ['var(--down)', 'ungünstig'] }
+  /** Favoriten: erst als Liste mit Ampel, Tipp öffnet die ganze Ansicht */
   function viewFavs(v) {
     const L = favs()
-    if (!L.length) { v.appendChild(el('<div class="empty"><div class="big">Noch keine Favoriten</div><p>Platz in der Karte antippen und „☆ Als Favorit merken“ wählen. Favoriten zeigen dann hier immer Wetter, Tagesverlauf, deine Flüge und die Platz-Info.</p></div>')); return }
+    if (!L.length) { v.appendChild(el('<div class="empty"><div class="big">Noch keine Favoriten</div><p>Platz in der Karte antippen und „☆ Als Favorit merken“ wählen. Favoriten zeigen dann hier Wetter mit Ampel, den Tagesverlauf, deine Flüge und die Platz-Info.</p></div>')); return }
     if (myPos) L.forEach((f) => (f._d = FBSites.dist(myPos.la, myPos.lo, f.la, f.lo))); L.sort((a, b) => (myPos ? a._d - b._d : a.n.localeCompare(b.n)))
+    const open = favOpen && L.find((f) => f.k === favOpen)
+    if (open) { favDetail(v, open); return }
+    favOpen = null
+    const km = (d) => (d < 10000 ? num(d / 1000, 1) : Math.round(d / 1000)) + ' km'
     for (const f of L) {
+      const r = el('<button class="mrow favrow"><i class="fdot" style="background:#6b7a90"></i><div style="flex:1;min-width:0"><b style="display:block;font-size:1.05rem">' + esc(f.n) + '</b><div class="dim fsub" style="font-size:.82rem;margin-top:2px">' + (f.h ? 'Start ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + km(f._d) : '') + '</div><div class="fw dim" style="font-size:.85rem;margin-top:3px">Wetter lädt …</div></div><span>›</span></button>')
+      r.onclick = () => { favOpen = f.k; render() }
+      v.appendChild(r)
+      conditions(f).then((o) => {
+        const k = o.c, t = TONE[o.tone] || TONE.warn
+        r.querySelector('.fdot').style.background = t[0]
+        const w = r.querySelector('.fw'); w.className = 'fw'; w.innerHTML = '<span style="color:' + t[0] + ';font-weight:700">' + t[1] + '</span> · Wind ' + dirTxt(k.wind_direction_10m) + ' ' + Math.round(k.wind_speed_10m) + ' km/h (Böen ' + Math.round(k.wind_gusts_10m) + ')'
+      }).catch(() => { r.querySelector('.fw').textContent = 'Wetter nicht verfügbar' })
+    }
+    v.appendChild(el('<div class="dim" style="font-size:12px;margin:10px 0"><span style="color:var(--up)">●</span> gut · <span style="color:#ffb703">●</span> Vorsicht · <span style="color:var(--down)">●</span> ungünstig, jeweils jetzt laut Wettermodell (Open-Meteo) und Startrichtung. Keine Flugfreigabe.</div>'))
+  }
+  function favDetail(v, f) {
+    const bk = el('<button class="btn ghost sm" style="margin-bottom:10px">‹ Alle Favoriten</button>'); bk.onclick = () => { favOpen = null; render() }; v.appendChild(bk)
+    {
       const mine = mem.filter((r) => hasPos(r) && (r.site === f.n || FBCore.distanceM(r.summary.takeoffLat, r.summary.takeoffLon, f.la, f.lo) <= 350))
       let fl = '<span class="dim">Noch kein eigener Flug von hier.</span>'
       if (mine.length) { const P = FBGroups.sumOf(mine), last = Math.max(...mine.map((r) => r.summary.takeoffTimeMs)), top = mine.reduce((a, r) => (r.summary.maxAlt > a.summary.maxAlt ? r : a)); fl = '<b>Deine Flüge hier:</b> ' + sumLine(P) + ' · höchster Punkt ' + Math.round(P.maxAlt) + ' m · letzter Flug ' + fmtDate(last) + ' · längster ' + fmtDur(Math.max(...mine.map((r) => r.summary.durationS))) }
       const c = el('<div class="card"><div class="row sp"><b style="font-size:1.1rem">★ ' + esc(f.n) + '</b><span class="row" style="gap:6px"><button class="btn ghost sm" data-m="1">Karte</button><button class="btn ghost sm" data-x="1">Entfernen</button></span></div><div class="dim" style="margin:4px 0">' + (f.h ? 'Startrichtung ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + (f._d < 10000 ? num(f._d / 1000, 1) : Math.round(f._d / 1000)) + ' km entfernt' : '') + '</div><div class="fcond dim">Wetter lädt …</div><div class="fday" style="margin-top:10px"></div><div style="margin-top:10px;font-size:14px">' + fl + '</div></div>')
       c.querySelector('[data-m]').onclick = () => { dbFocus = f; placeMode = 'db'; render() }
-      c.querySelector('[data-x]').onclick = async () => { if (await ask('„' + f.n + '“ aus den Favoriten entfernen?', 'Entfernen', true)) { toggleFav(f); render() } }
+      c.querySelector('[data-x]').onclick = async () => { if (await ask('„' + f.n + '“ aus den Favoriten entfernen?', 'Entfernen', true)) { toggleFav(f); favOpen = null; render() } }
       v.appendChild(c)
       conditions(f).then((o) => {
         const k = o.c, cl = { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[o.tone], w = c.querySelector('.fcond'); w.className = 'fcond'
@@ -1258,7 +1279,7 @@
     showTab('map')
   }
   function closeDetail() { if (cur && cur.v3) cur.v3.destroy(); cur = null; $('#detail').hidden = true; render() }
-  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'pilot' || tab === 'more')) { tab = tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'pilot' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
+  window.onBack = () => { if (recOpen) { closeRec(); return true } if (!cur && !sheetOpen && tab === 'places' && placeMode === 'fav' && favOpen) { favOpen = null; render(); return true } if (!cur && !sheetOpen && (tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'pilot' || tab === 'more')) { tab = tab === 'trips' || tab === 'sitedb' || tab === 'gear' || tab === 'pilot' ? 'more' : 'start'; render(); return true } if (sheetOpen) { closeSheet(); return true } if (cur) { if (cur.exitFs3d && cur.exitFs3d()) return true; closeDetail(); return true } return false }
 
   function showTab(k) {
     if (cur.v3) { cur.v3.destroy(); cur.v3 = null }
