@@ -548,19 +548,40 @@
   }
 
   // ----- Vorflug-Check -----
-  const CHECK_DEF = ['Wetter, Wind und Wolken geprüft', 'Luftraum und Sperrungen geprüft', 'Helm, Schuhe, Kleidung', 'Gurtzeug: Beinschlaufen und Brustgurt geschlossen', 'Rettungsgerät: Griff, Sicherung, Container', 'Leinen sortiert, keine Knoten', 'Kappe ausgelegt, Eintrittskanten offen', 'Karabiner zu, Tragegurte nicht verdreht, Bremsen frei', 'Windrichtung und Startstrecke frei', 'Vario/Uhr/Handy an, Aufzeichnung läuft']
-  const checkList = () => (Array.isArray(SET().check) && SET().check.length ? SET().check : CHECK_DEF)
+  // Offizielle Checklisten der Gleitschirmschule (Kärtchen): Vorflugcheck beim Herrichten, 5-Punkte-Startcheck vor dem Start
+  const CHECKS = [
+    { k: 'vor', n: 'Vorflugcheck', sub: 'Während der Pilot den Schirm zum Start herrichtet', g: [
+      ['1. Wetter', ['Wetterlage ok', 'Wind ok']],
+      ['2. Leinen', ['entwirrt und laufen über der Kappe', 'Stabilisatoren frei', 'Steuerleinen frei']],
+      ['3. Kappe', ['bogenförmig ausgelegt', 'Eintrittskante offen']],
+      ['4. Rettungsgerät', ['Splinte gecheckt', 'Auslösegriff fest']]] },
+    { k: 'start', n: '5-Punkte-Startcheck', sub: 'Direkt vor dem Start', g: [
+      ['1. Pilot', ['Beingurte geschlossen', 'Frontgurt geschlossen', 'Karabiner geschlossen', 'Helm geschlossen']],
+      ['2. Leinen', ['Tragegurte richtig aufgenommen', 'Beschleuniger eingehängt und freigängig', 'Steuerleinen frei', 'Fangleinen frei']],
+      ['3. Kappe', ['bogenförmig ausgelegt', 'Eintrittskante offen']],
+      ['4. Start- und Luftraum', ['frei']],
+      ['5. Wind', ['ok']]] }
+  ]
+  const customCheck = () => (Array.isArray(SET().check) && SET().check.length ? SET().check : null)
   function openCheck(then) {
-    const items = checkList(), done = new Set()
+    const lists = CHECKS.map((c) => ({ k: c.k, n: c.n, sub: c.sub, g: c.g }))
+    if (customCheck()) lists.push({ k: 'own', n: 'Eigene Liste', sub: 'Von dir festgelegt', g: [['', customCheck()]] })
+    let li = then ? 1 : 0; const dones = {}
     const m = el('<div class="modal" style="align-items:flex-start"><div class="card" id="ccard"></div></div>'); document.body.appendChild(m)
     const draw = () => {
-      const c = $('#ccard', m)
-      c.innerHTML = '<div class="row sp"><b style="font-size:1.15rem">Vorflug-Check</b><span class="dim">' + done.size + ' / ' + items.length + '</span></div>' +
-        items.map((t, i) => '<label class="row" style="gap:12px;padding:10px 0;border-bottom:1px solid #ffffff14"><input type="checkbox" data-i="' + i + '"' + (done.has(i) ? ' checked' : '') + ' style="width:24px;height:24px;flex:none"><span style="' + (done.has(i) ? 'opacity:.5;text-decoration:line-through' : '') + '">' + esc(t) + '</span></label>').join('') +
-        '<div class="row sp" style="margin-top:8px"><button class="btn ghost" id="cedit">Liste ändern</button><button class="btn" id="cok">' + (then ? (done.size === items.length ? 'Fertig – weiter' : 'Weiter ohne Haken') : 'Schließen') + '</button></div>'
+      const c = $('#ccard', m), L = lists[li], done = dones[L.k] || (dones[L.k] = new Set())
+      let n = 0, total = 0; for (const [, it] of L.g) total += it.length
+      let h = ''
+      for (const [t, it] of L.g) {
+        if (t) h += '<div style="margin:14px 0 2px;font-weight:700;color:var(--amber,#ffb703)">' + esc(t) + '</div>'
+        h += it.map((x) => { const id = n++; return '<label class="row" style="gap:12px;padding:9px 0;border-bottom:1px solid #ffffff14"><input type="checkbox" data-i="' + id + '"' + (done.has(id) ? ' checked' : '') + ' style="width:24px;height:24px;flex:none"><span style="' + (done.has(id) ? 'opacity:.5;text-decoration:line-through' : '') + '">' + esc(x) + '</span></label>' }).join('')
+      }
+      c.innerHTML = '<div class="row sp"><b style="font-size:1.15rem">' + esc(L.n) + '</b><span class="dim">' + done.size + ' / ' + total + '</span></div><div class="dim" style="font-size:13px;margin:2px 0 8px">' + esc(L.sub) + '</div><div class="chips" id="clt" style="margin:0 0 4px;padding:0"></div>' + h +
+        '<div class="row sp" style="margin-top:12px"><button class="btn ghost" id="cedit">Eigene Liste</button><button class="btn" id="cok">' + (then ? (done.size === total ? 'Fertig – weiter' : 'Weiter ohne Haken') : 'Schließen') + '</button></div>'
+      const ch = $('#clt', c); lists.forEach((x, i) => { const b = el('<button class="chip' + (i === li ? ' on' : '') + '">' + esc(x.n) + '</button>'); b.onclick = () => { li = i; draw() }; ch.appendChild(b) })
       c.querySelectorAll('input[type=checkbox]').forEach((x) => (x.onchange = () => { x.checked ? done.add(+x.dataset.i) : done.delete(+x.dataset.i); draw() }))
       $('#cok', c).onclick = () => { m.remove(); if (then) then() }
-      $('#cedit', c).onclick = async () => { const o = await form('Check-Liste (Punkte mit ; trennen, leer = Standard)', [{ id: 'l', label: 'Punkte', value: (Array.isArray(SET().check) && SET().check.length ? SET().check : []).join('; ') }], 'Speichern'); if (!o) return; const l = o.l.split(';').map((x) => x.trim()).filter(Boolean); setSet((s) => { s.check = l }); m.remove(); openCheck(then) }
+      $('#cedit', c).onclick = async () => { const o = await form('Eigene Check-Liste (Punkte mit ; trennen, leer = Liste entfernen)', [{ id: 'l', label: 'Punkte', value: (customCheck() || []).join('; ') }], 'Speichern'); if (!o) return; const l = o.l.split(';').map((x) => x.trim()).filter(Boolean); setSet((s) => { s.check = l }); m.remove(); openCheck(then) }
     }
     draw()
   }
