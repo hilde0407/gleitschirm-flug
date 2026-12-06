@@ -73,13 +73,33 @@
     }
     self.setView = function (la, lo, zz) { size(); lat = la; lon = lo; if (zz) z = Math.max(3, Math.min(17, zz)); self.draw() }
     self.getZoom = () => z
+    // Weicher Flug zu einem Punkt: bei weiter Strecke erst herauszoomen, dann gleiten, dann hineinzoomen
+    let anim = 0
+    const nx = (lo) => (lo + 180) / 360, ny = (la) => worldY(la, 0) / TS
+    self.flyTo = function (la, lo, zt, done) {
+      size(); cancelAnimationFrame(anim)
+      zt = Math.max(3, Math.min(17, zt || z))
+      const a = [nx(lon), ny(lat)], b = [nx(lo), ny(la)], zs = z
+      let zm = Math.min(zs, zt)
+      while (zm > 3 && Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.pow(2, zm) * TS > 0.8 * Math.min(W, H)) zm--
+      z = zm
+      const t0 = performance.now(), dur = Math.min(1100, 400 + Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.pow(2, zm) * TS * 0.6)
+      const step = (t) => {
+        const k = Math.min(1, (t - t0) / dur), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2
+        lon = (a[0] + (b[0] - a[0]) * e) * 360 - 180; lat = latOf((a[1] + (b[1] - a[1]) * e) * TS, 0)
+        if (k >= 1) { lat = la; lon = lo; z = zt; self.draw(); if (done) done(); return }
+        self.draw(); anim = requestAnimationFrame(step)
+      }
+      anim = requestAnimationFrame(step)
+    }
+    self.stopFly = () => cancelAnimationFrame(anim)
     self.getCenter = () => [lat, lon]
     self.bounds = () => { if (!W) size(); return [latOf(worldY(lat, z) + H / 2, z), latOf(worldY(lat, z) - H / 2, z), lonOf(worldX(lon, z) - W / 2, z), lonOf(worldX(lon, z) + W / 2, z)] }
     self.size = () => { if (!W) size(); return [W, H] }
     self.zoom = function (dz) { z = Math.max(3, Math.min(17, z + dz)); self.draw() }
     // Gesten
     const ptrs = new Map(); let lastD = 0, moved = 0
-    canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; lastD = 0 })
+    canvas.addEventListener('pointerdown', (e) => { cancelAnimationFrame(anim); canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; lastD = 0 })
     canvas.addEventListener('pointermove', (e) => {
       const p = ptrs.get(e.pointerId); if (!p) return
       if (ptrs.size === 1) {

@@ -873,6 +873,9 @@
       const b = el('<button class="btn" style="width:100%">Platzdatenbank laden</button>'); b.onclick = () => { tab = 'sitedb'; render() }; v.appendChild(b); return
     }
     v.appendChild(chipRow([['both', 'Start und Landung'], ['T', 'Nur Starts'], ['L', 'Nur Landungen']], dbShow, (k) => { dbShow = k; render() }))
+    const fl0 = favs().filter((f) => f.la != null)
+    const favRow = fl0.length ? el('<div class="chips"></div>') : null
+    if (favRow) v.appendChild(favRow)
     const wrap = el('<div class="mapwrap"></div>'), cv = el('<canvas class="map"></canvas>'); wrap.appendChild(cv)
     const loc = el('<button class="locbtn" aria-label="Mein Standort"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>'); wrap.appendChild(loc)
     v.appendChild(wrap)
@@ -905,6 +908,11 @@
       }
     })
     dbView = { map: m, refresh: () => m.draw() }
+    if (favRow) for (const f of fl0) {
+      const b = el('<button class="chip">★ ' + esc(f.n) + '</button>')
+      b.onclick = () => { if (dbShow !== 'both') { dbShow = 'both'; sel = null }; m.flyTo(f.la, f.lo, 13, () => { const p = m.project(f.la, f.lo); m.onTap(p[0], p[1]) }) }
+      favRow.appendChild(b)
+    }
     m.onTap = async (x, y) => {
       let hit = null, bd = 28
       for (const q of vis()) { const p = m.project(q.la, q.lo), d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; hit = q } }
@@ -949,10 +957,10 @@
     wb.onclick = () => wOn(!wl.isOn())
     if (jget('fb_wind', false)) requestAnimationFrame(() => wOn(true))
     requestAnimationFrame(() => {
-      if (dbFocus) { const f = dbFocus; dbFocus = null; dbShow = 'both'; m.setView(f.la, f.lo, 14); const p = m.project(f.la, f.lo); m.onTap(p[0], p[1]) }
-      else if (myPos) m.setView(myPos.la, myPos.lo, 12)
+      if (myPos) m.setView(myPos.la, myPos.lo, 12)
       else if (mem.some(hasPos)) { const g0 = mem.find(hasPos); m.setView(g0.summary.takeoffLat, g0.summary.takeoffLon, 10) }
       else { const f = FBSites.all()[0]; m.setView(f ? f.la : 47, f ? f.lo : 10.5, 9) }
+      if (dbFocus) { const f = dbFocus; dbFocus = null; dbShow = 'both'; setTimeout(() => m.flyTo(f.la, f.lo, 14, () => { const p = m.project(f.la, f.lo); m.onTap(p[0], p[1]) }), 250) }
       if (!myPos && window.Android && Android.locate && !window.__locAsked) { window.__locAsked = true; Android.locate() }
     })
   }
@@ -1099,7 +1107,8 @@
       const mine = mem.filter((r) => hasPos(r) && (r.site === f.n || FBCore.distanceM(r.summary.takeoffLat, r.summary.takeoffLon, f.la, f.lo) <= 350))
       let fl = '<span class="dim">Noch kein eigener Flug von hier.</span>'
       if (mine.length) { const P = FBGroups.sumOf(mine), last = Math.max(...mine.map((r) => r.summary.takeoffTimeMs)), top = mine.reduce((a, r) => (r.summary.maxAlt > a.summary.maxAlt ? r : a)); fl = '<b>Deine Flüge hier:</b> ' + sumLine(P) + ' · höchster Punkt ' + Math.round(P.maxAlt) + ' m · letzter Flug ' + fmtDate(last) + ' · längster ' + fmtDur(Math.max(...mine.map((r) => r.summary.durationS))) }
-      const c = el('<div class="card"><div class="row sp"><b style="font-size:1.1rem">★ ' + esc(f.n) + '</b><button class="btn ghost sm" data-x="1">Entfernen</button></div><div class="dim" style="margin:4px 0">' + (f.h ? 'Startrichtung ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + (f._d < 10000 ? num(f._d / 1000, 1) : Math.round(f._d / 1000)) + ' km entfernt' : '') + '</div><div class="fcond dim">Wetter lädt …</div><div class="fday" style="margin-top:10px"></div><div style="margin-top:10px;font-size:14px">' + fl + '</div></div>')
+      const c = el('<div class="card"><div class="row sp"><b style="font-size:1.1rem">★ ' + esc(f.n) + '</b><span class="row" style="gap:6px"><button class="btn ghost sm" data-m="1">Karte</button><button class="btn ghost sm" data-x="1">Entfernen</button></span></div><div class="dim" style="margin:4px 0">' + (f.h ? 'Startrichtung ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + (f._d < 10000 ? num(f._d / 1000, 1) : Math.round(f._d / 1000)) + ' km entfernt' : '') + '</div><div class="fcond dim">Wetter lädt …</div><div class="fday" style="margin-top:10px"></div><div style="margin-top:10px;font-size:14px">' + fl + '</div></div>')
+      c.querySelector('[data-m]').onclick = () => { dbFocus = f; placeMode = 'db'; render() }
       c.querySelector('[data-x]').onclick = async () => { if (await ask('„' + f.n + '“ aus den Favoriten entfernen?', 'Entfernen', true)) { toggleFav(f); render() } }
       v.appendChild(c)
       conditions(f).then((o) => {
