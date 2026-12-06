@@ -230,3 +230,20 @@ table.fc tr+tr td{border-top:1px solid var(--line)}
 button.btn.windbtn.on{background:#3da9fc;color:#04121f;border-color:#3da9fc;box-shadow:0 0 0 2px #3da9fc55}
 .windbtn.on .wsw{background:#04121f55}
 .windbtn.on .wsw::after{left:16px;background:#04121f}
+
+/* Einstellungen der Aufzeichnung */
+.setcard .seth{margin:20px 0 4px;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--dim,#9fb3c8);font-weight:700}
+.setcard .seth:first-child{margin-top:4px}
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-bottom:1px solid #ffffff14;margin:0}
+.setrow .st{display:flex;flex-direction:column;gap:2px;min-width:0}
+.setrow .st small{color:var(--dim,#9fb3c8);font-size:12px}
+input[type=checkbox].sw{-webkit-appearance:none;appearance:none;flex:none;width:50px;height:30px;min-height:0;padding:0;margin:0;border-radius:15px;background:#ffffff2e;border:0;position:relative;transition:background .2s}
+input[type=checkbox].sw::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:12px;background:#fff;transition:left .2s}
+input[type=checkbox].sw:checked{background:#3da9fc}
+input[type=checkbox].sw:checked::after{left:23px}
+input[type=checkbox].sw:disabled{opacity:.4}
+.setsl{padding:12px 0 4px}
+.setsl input[type=range]{width:100%;margin-top:8px}
+.setgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6px 0 4px}
+.setgrid label{font-size:12px;color:var(--dim,#9fb3c8);display:block;margin-bottom:4px}
+.setgrid input{width:100%;box-sizing:border-box}

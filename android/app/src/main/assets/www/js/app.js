@@ -1565,21 +1565,18 @@
     // Töne und Höhenwarnung (bleibt beim Neuzeichnen der Aufzeichnungsansicht stehen)
     const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true, airOn: true, lock: true, lkMed: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
     const pushOpts = () => { try { localStorage.setItem('fb_rec', JSON.stringify(RO)) } catch (e) { /* egal */ } try { window.Android && Android.recOpts && Android.recOpts(JSON.stringify(Object.assign({}, RO, { card: cardData() }))) } catch (e) { /* egal */ } }
-    const so = el('<div class="card" id="rset"><b>Töne und Warnungen</b>' +
-      '<label class="row sp" style="margin-top:10px"><span>Vario-Töne</span><input type="checkbox" id="osnd"></label>' +
-      '<label style="margin-top:8px">Lautstärke <span class="dim" id="ovolv"></span></label><input type="range" id="ovol" min="10" max="100" step="5">' +
-      '<label style="margin-top:8px">Steigton ab <span class="dim" id="oclv"></span></label><input type="range" id="ocl" min="0.1" max="1.5" step="0.1">' +
-      '<label style="margin-top:8px">Sinkalarm ab <span class="dim" id="oskv"></span></label><input type="range" id="osk" min="-6" max="-1" step="0.5">' +
-      '<label style="margin-top:8px">Höhenwarnung: Obergrenze (m MSL, 0 = aus)</label><input type="number" id="oce" inputmode="numeric" min="0" step="50">' +
-      '<label style="margin-top:8px">Höhenwarnung: Untergrenze (m MSL, 0 = aus)</label><input type="number" id="ofl" inputmode="numeric" min="0" step="50">' +
-      '<label class="row sp" style="margin-top:10px"><span>Vibration bei Höhenwarnung</span><input type="checkbox" id="ovi"></label>' +
-      '<label class="row sp" style="margin-top:10px"><span>Luftraumwarnung</span><input type="checkbox" id="oair"></label>' +
-      '<label class="row sp" style="margin-top:10px"><span>Notfallkarte auf dem Sperrbildschirm</span><input type="checkbox" id="olk"></label>' +
-      '<label class="row sp" style="margin-top:6px"><span>… mit Notfallinfo (Blutgruppe, Allergien)</span><input type="checkbox" id="olm"></label>' +
-      '<div class="dim" style="font-size:12px;margin-top:4px">Zeigt Pilot, Lizenz, Notfallkontakte (mit Anruf-Knopf) und Versicherung, solange aufgezeichnet wird. Jeder, der das Handy in der Hand hat, kann das ohne Entsperren lesen. Daten unter Mehr › Pilot. In den Handy-Einstellungen muss für den Sperrbildschirm „Alle Benachrichtigungsinhalte“ gewählt sein.</div>' +
-      '<div class="row" style="margin-top:10px;gap:8px"><button class="btn ghost sm" id="otu">▲ Steigen testen</button><button class="btn ghost sm" id="otd">▼ Sinken testen</button></div>' +
+    const sw = (id, t, sub) => '<label class="setrow"><span class="st"><b>' + t + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</span><input type="checkbox" class="sw" id="' + id + '"></label>'
+    const sl2 = (id, vid, t, min, max, step) => '<div class="setsl"><div class="row sp"><b>' + t + '</b><span class="dim" id="' + vid + '"></span></div><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '"></div>'
+    const so = el('<div class="card setcard" id="rset"><div class="seth">Vario</div>' +
+      sw('osnd', 'Vario-Töne') + sl2('ovol', 'ovolv', 'Lautstärke', 10, 100, 5) + sl2('ocl', 'oclv', 'Steigton ab', 0.1, 1.5, 0.1) + sl2('osk', 'oskv', 'Sinkalarm ab', -6, -1, 0.5) +
+      '<div class="row" style="margin-top:12px;gap:8px"><button class="btn ghost sm" id="otu">▲ Steigen testen</button><button class="btn ghost sm" id="otd">▼ Sinken testen</button></div>' +
       '<div class="dim" style="font-size:13px;margin-top:10px" id="obaro"></div>' +
-      '<div class="dim" style="font-size:12px;margin-top:6px">Die Höhen- und Luftraumwarnung nutzen die GPS-Höhe. Luftraumdaten (OpenAIP) lädst du unter ⚙ Lufträume; ohne Gewähr, kein Ersatz für Flugvorbereitung.</div></div>')
+      '<div class="seth">Höhenwarnung</div>' +
+      '<div class="setgrid"><div><label>Obergrenze (m MSL)</label><input type="number" id="oce" inputmode="numeric" min="0" step="50" placeholder="0 = aus"></div><div><label>Untergrenze (m MSL)</label><input type="number" id="ofl" inputmode="numeric" min="0" step="50" placeholder="0 = aus"></div></div>' +
+      sw('ovi', 'Vibration', 'bei Höhenwarnung') +
+      '<div class="seth">Luftraum</div>' + sw('oair', 'Luftraumwarnung', 'Daten unter ⚙ Lufträume') +
+      '<div class="seth">Sicherheit</div>' + sw('olk', 'Notfallkarte auf dem Sperrbildschirm', 'Pilot, Lizenz, Notfallkontakte') + sw('olm', 'Mit Notfallinfo', 'Blutgruppe, Allergien') +
+      '<div class="dim" style="font-size:12px;margin-top:8px;line-height:1.45">Die Notfallkarte ist ohne Entsperren lesbar, solange aufgezeichnet wird. Daten unter Mehr › Pilot. In den Handy-Einstellungen muss für den Sperrbildschirm „Alle Benachrichtigungsinhalte“ gewählt sein. Höhen- und Luftraumwarnung nutzen die GPS-Höhe, ohne Gewähr.</div></div>')
     d.appendChild(so)
     const sync = () => {
       $('#osnd', so).checked = RO.snd; $('#ovol', so).value = RO.vol; $('#ocl', so).value = RO.climb; $('#osk', so).value = RO.sink
