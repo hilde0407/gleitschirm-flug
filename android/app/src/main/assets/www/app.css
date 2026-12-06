@@ -27,7 +27,7 @@ tr+tr td{border-top:1px solid var(--card2)}
 #dbody{flex:1;overflow:auto;padding:12px;position:relative}
 canvas.map{width:100%;height:calc(100vh - 250px);height:calc(100dvh - 250px);min-height:300px;border-radius:14px;touch-action:none;background:#1b3354;display:block}
 canvas.chart{width:100%;height:220px;border-radius:14px;background:var(--card);display:block;touch-action:none}
-canvas.v3{width:100%;height:calc(100vh - 330px);height:calc(100dvh - 330px);min-height:260px;border-radius:14px;background:linear-gradient(#1d3f6e,#0b1a2e);touch-action:none;display:block}
+canvas.v3{width:100%;height:calc(100vh - 205px);height:calc(100dvh - 205px);min-height:260px;border-radius:14px;background:linear-gradient(#1d3f6e,#0b1a2e);touch-action:none;display:block}
 input,select,textarea{width:100%;background:var(--card2);color:var(--fg);border:0;border-radius:10px;padding:10px;font-size:15px;margin:4px 0 10px}
 label{color:var(--dim);font-size:12px}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#000c;padding:10px 16px;border-radius:20px;z-index:9;max-width:85%}
@@ -220,3 +220,7 @@ table.fc tr+tr td{border-top:1px solid var(--line)}
 .windp .wl i{flex:1}
 .windp .wlt{display:flex;justify-content:space-between;font-size:10px;color:var(--dim)}
 .windp input[type=range]{width:100%;margin-top:6px}
+.v3seg{flex:1;min-width:0}
+.v3seg .v3b{flex:1 1 auto;min-width:0;padding:7px 6px;gap:5px}
+.v3seg .v3b small{font-size:11.5px}
+.v3modes>.v3b{flex:none}
