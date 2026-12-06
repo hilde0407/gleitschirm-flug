@@ -215,9 +215,9 @@ table.fc tr+tr td{border-top:1px solid var(--line)}
 .v3hint[hidden]{display:none}
 
 .windcv{position:absolute;left:0;top:0;pointer-events:none;z-index:1;border-radius:inherit}
+.windheat{opacity:.5}
 .windp{margin-top:10px}
 .windp .wl{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:8px 0 2px}
-.windp .wl i{flex:1}
 .windp .wlt{display:flex;justify-content:space-between;font-size:10px;color:var(--dim)}
 .windp input[type=range]{width:100%;margin-top:6px}
 .v3seg{flex:1;min-width:0}

@@ -5,6 +5,15 @@
   const LEVELS = [['10m', 'Boden', 'wind_speed_10m', 'wind_direction_10m'], ['850', '1500 m', 'wind_speed_850hPa', 'wind_direction_850hPa'], ['700', '3000 m', 'wind_speed_700hPa', 'wind_direction_700hPa']]
   // Farbstufen in km/h (Obergrenze, Farbe)
   const SCALE = [[5, '#7aa7ff'], [10, '#4fd0e0'], [15, '#53e08a'], [20, '#c8e65a'], [30, '#ffc24a'], [40, '#ff7a45'], [1e9, '#ff4d9a']]
+  // Farbfläche wie bei Windy: Windstärke in km/h -> Farbe (weich interpoliert)
+  const PAL = [[0, [58, 63, 158]], [6, [63, 111, 194]], [12, [47, 163, 184]], [19, [53, 194, 126]], [27, [155, 212, 74]], [37, [232, 211, 60]], [50, [242, 154, 58]], [65, [224, 80, 63]], [90, [176, 42, 122]]]
+  const PMAX = 80
+  function colorAt(v) {
+    if (v <= PAL[0][0]) return PAL[0][1]
+    for (let i = 1; i < PAL.length; i++) if (v <= PAL[i][0]) { const a = PAL[i - 1], b = PAL[i], f = (v - a[0]) / (b[0] - a[0]); return [a[1][0] + (b[1][0] - a[1][0]) * f, a[1][1] + (b[1][1] - a[1][1]) * f, a[1][2] + (b[1][2] - a[1][2]) * f] }
+    return PAL[PAL.length - 1][1]
+  }
+  const legendCss = () => 'linear-gradient(90deg,' + PAL.filter((p) => p[0] <= PMAX).map((p) => 'rgb(' + p[1].join(',') + ') ' + (p[0] / PMAX * 100).toFixed(1) + '%').join(',') + ')'
   const bucket = (s) => { for (let i = 0; i < SCALE.length; i++) if (s < SCALE[i][0]) return i; return SCALE.length - 1 }
   const RAD = Math.PI / 180
   /** Wind (aus Richtung dir°, Betrag s) -> Komponenten nach Osten (u) und Norden (v) */
@@ -60,8 +69,9 @@
   /** Windschicht auf einer Karte (TileMap). host: Element, in dem die Karte liegt (position:relative). get(url) -> Promise<Objekt>. */
   function Layer(host, map, get, o) {
     o = o || {}
-    const self = this, cv = document.createElement('canvas'); cv.className = 'windcv'; host.appendChild(cv)
-    const ctx = cv.getContext('2d')
+    const self = this, hc = document.createElement('canvas'); hc.className = 'windcv windheat'; host.appendChild(hc)
+    const hctx = hc.getContext('2d'), cv = document.createElement('canvas'); cv.className = 'windcv'; host.appendChild(cv)
+    const ctx = cv.getContext('2d'), small = document.createElement('canvas'), sctx = small.getContext('2d')
     let on = false, level = o.level || '10m', hour = 0, d = null, cover = null, W = 0, H = 0, dpr = 1
     let field = null, FW = 0, FH = 0, parts = [], raf = 0, key = '', fetchT = null, busy = false, token = 0
     const CELL = 20, SPD = 0.018 // Pixel je km/h und Bild (langsame, ruhige Strömung)
@@ -72,6 +82,7 @@
       const sz = map.size(); W = sz[0]; H = sz[1]
       cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      hc.width = Math.round(W / 2); hc.height = Math.round(H / 2); hc.style.width = W + 'px'; hc.style.height = H + 'px'
     }
     function unproj(x, y) { return map.unproject(x, y) }
     // Windfeld in Bildschirmraster vorberechnen (nach Ansichts- oder Stundenwechsel)
@@ -84,6 +95,17 @@
         const p = unproj(i * CELL, j * CELL), w = at(d, t, p[0], p[1]), k = (j * FW + i) * 2
         field[k] = w[0]; field[k + 1] = -w[1] // Bildschirm: y nach unten
       }
+      drawHeat()
+    }
+    // Farbfläche: ein Pixel je Rasterzelle, beim Hochskalieren weich verlaufend
+    function drawHeat() {
+      if (!field) { hctx.clearRect(0, 0, hc.width, hc.height); return }
+      small.width = FW; small.height = FH
+      const im = sctx.createImageData(FW, FH)
+      for (let n = 0; n < FW * FH; n++) { const c = colorAt(Math.hypot(field[n * 2], field[n * 2 + 1])); im.data[n * 4] = c[0]; im.data[n * 4 + 1] = c[1]; im.data[n * 4 + 2] = c[2]; im.data[n * 4 + 3] = 255 }
+      sctx.putImageData(im, 0, 0)
+      hctx.imageSmoothingEnabled = true; hctx.imageSmoothingQuality = 'high'
+      hctx.clearRect(0, 0, hc.width, hc.height); hctx.drawImage(small, 0, 0, FW, FH, 0, 0, FW * CELL / 2, FH * CELL / 2)
     }
     function sample(x, y) {
       let fx = x / CELL, fy = y / CELL
@@ -108,15 +130,15 @@
       if (k !== key) { key = k; reset(); schedule() }
       if (field && !document.hidden) {
         ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = 'rgba(0,0,0,0.03)'; ctx.fillRect(0, 0, W, H)
-        ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 1.4; ctx.lineCap = 'round'
-        const paths = SCALE.map(() => new Path2D())
+        ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 1.3; ctx.lineCap = 'round'
+        const path = new Path2D()
         for (const p of parts) {
           const w = sample(p.x, p.y)
           if (!w || ++p.a > p.m) { spawn(p); continue }
-          const s = Math.hypot(w[0], w[1]), nx = p.x + w[0] * SPD, ny = p.y + w[1] * SPD
-          const b = paths[bucket(s)]; b.moveTo(p.x, p.y); b.lineTo(nx, ny); p.x = nx; p.y = ny
+          const nx = p.x + w[0] * SPD, ny = p.y + w[1] * SPD
+          path.moveTo(p.x, p.y); path.lineTo(nx, ny); p.x = nx; p.y = ny
         }
-        for (let i = 0; i < SCALE.length; i++) { ctx.strokeStyle = SCALE[i][1]; ctx.stroke(paths[i]) }
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.stroke(path)
       }
       raf = requestAnimationFrame(frame)
     }
@@ -143,7 +165,7 @@
       } catch (e) { busy = false; state({ msg: 'Wind nicht verfügbar: ' + (e.message || e) }) }
     }
     self.setOn = (b) => {
-      on = !!b; cv.style.display = on ? '' : 'none'
+      on = !!b; cv.style.display = hc.style.display = on ? '' : 'none'
       if (on) { key = ''; if (!raf) raf = requestAnimationFrame(frame); load() } else { cancelAnimationFrame(raf); raf = 0; clearTimeout(fetchT); ctx.clearRect(0, 0, W, H); token++; busy = false }
     }
     self.isOn = () => on
@@ -157,10 +179,10 @@
       const p = unproj(x, y), w = at(d, Math.min(hour, d.times.length - 1), p[0], p[1])
       return { speed: Math.hypot(w[0], w[1]), dir: dirOf(w[0], w[1]), time: d.times[Math.min(hour, d.times.length - 1)] }
     }
-    self.destroy = () => { on = false; cancelAnimationFrame(raf); clearTimeout(fetchT); token++; cv.remove() }
-    cv.style.display = 'none'
+    self.destroy = () => { on = false; cancelAnimationFrame(raf); clearTimeout(fetchT); token++; cv.remove(); hc.remove() }
+    cv.style.display = hc.style.display = 'none'
   }
 
-  root.FBWind = { LEVELS, SCALE, bucket, uv, dirOf, gridFor, urlFor, parse, at, startIdx, label, Layer }
+  root.FBWind = { LEVELS, SCALE, PAL, PMAX, colorAt, legendCss, bucket, uv, dirOf, gridFor, urlFor, parse, at, startIdx, label, Layer }
   if (typeof module !== 'undefined') module.exports = root.FBWind
 })(typeof window !== 'undefined' ? window : globalThis)
