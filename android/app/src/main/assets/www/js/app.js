@@ -956,14 +956,25 @@
   }
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss')
   /** Platz-Info online (nur auf Tipp): Beschreibung, Anreise, Regeln von ParaglidingEarth, optional auf Deutsch */
-  function siteInfoBox(info, x) {
+  const favKey = (x) => x.n + '|' + x.la.toFixed(4) + '|' + x.lo.toFixed(4)
+  const favs = () => SET().favs || []
+  const isFav = (x) => favs().some((f) => f.k === favKey(x))
+  const toggleFav = (x) => { let on; setSet((st) => { const l = st.favs || []; const i = l.findIndex((f) => f.k === favKey(x)); if (i >= 0) { l.splice(i, 1); on = false } else { l.push({ k: favKey(x), n: x.n, la: x.la, lo: x.lo, t: x.t, h: x.h || '', c: x.c || '', id: x.id || '' }); on = true } st.favs = l }); return on }
+  const piGet = (x) => { try { return (JSON.parse(localStorage.getItem('fb_pi') || '{}'))[favKey(x)] || null } catch (e) { return null } }
+  const piSet = (x, d) => { try { const o = JSON.parse(localStorage.getItem('fb_pi') || '{}'); o[favKey(x)] = d; const k = Object.keys(o); if (k.length > 60) delete o[k[0]]; localStorage.setItem('fb_pi', JSON.stringify(o)) } catch (e) { /* egal */ } }
+  function siteInfoBox(info, x, auto) {
     const box = el('<div style="margin-top:10px"></div>'); info.appendChild(box)
-    const b = el('<button class="btn ghost sm">📖 Beschreibung abrufen</button>'); box.appendChild(b)
+    if (!auto) { const fb = el('<button class="btn ghost sm" style="margin-right:8px">' + (isFav(x) ? '★ Favorit' : '☆ Als Favorit merken') + '</button>'); fb.onclick = () => { const on = toggleFav(x); fb.textContent = on ? '★ Favorit' : '☆ Als Favorit merken'; toast(on ? 'Zu den Favoriten hinzugefügt (Plätze → Favoriten)' : 'Aus den Favoriten entfernt') }; box.appendChild(fb) }
+    const b = el('<button class="btn ghost sm">📖 Beschreibung ' + (auto ? 'wird geladen …' : 'abrufen') + '</button>'); box.appendChild(b)
     b.onclick = async () => {
       b.disabled = true; b.textContent = 'lädt …'
       let d
-      try { d = await FBSiteInfo.detail(x, http) } catch (e) { b.disabled = false; b.textContent = '📖 Beschreibung abrufen'; box.appendChild(el('<div class="dim" style="font-size:12px;margin-top:6px">Nicht erreichbar (' + esc(e.message) + ') – später erneut versuchen.</div>')); return }
-      box.innerHTML = ''
+      try { d = await FBSiteInfo.detail(x, http); piSet(x, d) } catch (e) {
+        d = piGet(x)
+        if (!d) { b.disabled = false; b.textContent = '📖 Beschreibung abrufen'; box.appendChild(el('<div class="dim" style="font-size:12px;margin-top:6px">Nicht erreichbar (' + esc(e.message) + ') – später erneut versuchen.</div>')); return }
+        box.appendChild(el('<div class="dim" style="font-size:11px;margin-top:6px">Offline – zuletzt gespeicherte Beschreibung.</div>'))
+      }
+      b.remove()
       if (!d.fields.length) { box.appendChild(el('<div class="dim" style="font-size:13px">Zu diesem Platz gibt es online keine Beschreibung.</div>')); return }
       const texts = d.fields.map(([l, v]) => { const n = el('<div style="margin-top:8px"><div class="dim" style="font-size:12px">' + esc(l) + '</div><div style="white-space:pre-wrap;word-break:break-word">' + esc(v) + '</div></div>'); box.appendChild(n); return n.lastChild })
       const tb = el('<button class="btn ghost sm" style="margin-top:10px">🇩🇪 Auf Deutsch übersetzen</button>'); box.appendChild(tb)
@@ -979,6 +990,7 @@
       }
       box.appendChild(el('<div class="dim" style="font-size:11px;margin-top:8px">Quelle: ParaglidingEarth (CC BY-SA), Texte von Piloten, Übersetzung maschinell (MyMemory) – ohne Gewähr.' + (d.url ? ' ' + esc(d.url) : '') + '</div>'))
     }
+    if (auto) { const c0 = piGet(x); if (c0) { /* gespeicherte Fassung sofort, dann aktualisieren */ } b.onclick() }
   }
 
   function viewSiteSearch(v) {
@@ -1035,7 +1047,7 @@
       if (sWx) { const rk = { ok: 0, warn: 1, bad: 2 }; const head = res.slice(0, 40).sort((x, y) => ((sWx.get(x) ? rk[sWx.get(x).tone] : 3) - (sWx.get(y) ? rk[sWx.get(y).tone] : 3)) || (ref0() ? x._d - y._d : 0)); res = head.concat(res.slice(40)) }
       out.innerHTML = '<div class="dim" style="margin:8px 0">' + res.length + ' Startplätze' + (res.length > 60 ? ' – die ersten 60' : '') + (ref ? ' · nach Entfernung' + (sCenter ? ' von ' + esc(sCenter.name) : '') : ' · alphabetisch') + '</div>'
       for (const x of res.slice(0, 60)) {
-        const b = el('<button class="mrow" style="width:100%;text-align:left"><div style="flex:1"><b>' + esc(x.n) + '</b><div class="dim" style="font-size:13px">' + (x.h ? 'Hang ' + esc(x.h) : 'Richtung unbekannt') + (x._d != null && (sCenter || myPos) ? ' · ' + (x._d < 10000 ? (x._d / 1000).toFixed(1) : Math.round(x._d / 1000)) + ' km' : '') + (sWx && sWx.get(x) ? '<br><span style="color:' + { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[sWx.get(x).tone] + '">● ' + sWx.get(x).txt + '</span>' : '') + '</div></div></button>')
+        const b = el('<button class="mrow" style="width:100%;text-align:left"><div style="flex:1"><b>' + (isFav(x) ? '★ ' : '') + esc(x.n) + '</b><div class="dim" style="font-size:13px">' + (x.h ? 'Hang ' + esc(x.h) : 'Richtung unbekannt') + (x._d != null && (sCenter || myPos) ? ' · ' + (x._d < 10000 ? (x._d / 1000).toFixed(1) : Math.round(x._d / 1000)) + ' km' : '') + (sWx && sWx.get(x) ? '<br><span style="color:' + { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[sWx.get(x).tone] + '">● ' + sWx.get(x).txt + '</span>' : '') + '</div></div></button>')
         b.onclick = () => { dbFocus = x; placeMode = 'db'; render() }
         out.appendChild(b)
       }
@@ -1044,8 +1056,31 @@
     list()
   }
 
+  /** Favoriten: Wetter, Tagesverlauf, eigene Flüge und Platz-Info je Startplatz automatisch */
+  function viewFavs(v) {
+    const L = favs()
+    if (!L.length) { v.appendChild(el('<div class="empty"><div class="big">Noch keine Favoriten</div><p>Platz in der Karte antippen und „☆ Als Favorit merken“ wählen. Favoriten zeigen dann hier immer Wetter, Tagesverlauf, deine Flüge und die Platz-Info.</p></div>')); return }
+    if (myPos) L.forEach((f) => (f._d = FBSites.dist(myPos.la, myPos.lo, f.la, f.lo))); L.sort((a, b) => (myPos ? a._d - b._d : a.n.localeCompare(b.n)))
+    for (const f of L) {
+      const mine = mem.filter((r) => hasPos(r) && (r.site === f.n || FBCore.distanceM(r.summary.takeoffLat, r.summary.takeoffLon, f.la, f.lo) <= 350))
+      let fl = '<span class="dim">Noch kein eigener Flug von hier.</span>'
+      if (mine.length) { const P = FBGroups.sumOf(mine), last = Math.max(...mine.map((r) => r.summary.takeoffTimeMs)), top = mine.reduce((a, r) => (r.summary.maxAlt > a.summary.maxAlt ? r : a)); fl = '<b>Deine Flüge hier:</b> ' + sumLine(P) + ' · höchster Punkt ' + Math.round(P.maxAlt) + ' m · letzter Flug ' + fmtDate(last) + ' · längster ' + fmtDur(Math.max(...mine.map((r) => r.summary.durationS))) }
+      const c = el('<div class="card"><div class="row sp"><b style="font-size:1.1rem">★ ' + esc(f.n) + '</b><button class="btn ghost sm" data-x="1">Entfernen</button></div><div class="dim" style="margin:4px 0">' + (f.h ? 'Startrichtung ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + (f._d < 10000 ? num(f._d / 1000, 1) : Math.round(f._d / 1000)) + ' km entfernt' : '') + '</div><div class="fcond dim">Wetter lädt …</div><div class="fday" style="margin-top:10px"></div><div style="margin-top:10px;font-size:14px">' + fl + '</div></div>')
+      c.querySelector('[data-x]').onclick = async () => { if (await ask('„' + f.n + '“ aus den Favoriten entfernen?', 'Entfernen', true)) { toggleFav(f); render() } }
+      v.appendChild(c)
+      conditions(f).then((o) => {
+        const k = o.c, cl = { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[o.tone], w = c.querySelector('.fcond'); w.className = 'fcond'
+        w.innerHTML = '<div class="cond-h" style="border-color:' + cl + '"><span style="color:' + cl + '">● ' + ({ ok: 'Bedingungen gut', warn: 'Vorsicht', bad: 'Ungünstig' }[o.tone]) + '</span><span class="dim">jetzt</span></div><div class="tiles" style="grid-template-columns:repeat(3,1fr);margin-top:8px"><div class="tile"><b>' + Math.round(k.wind_speed_10m) + '<small> km/h</small></b><span>Wind aus ' + dirTxt(k.wind_direction_10m) + '</span></div><div class="tile"><b>' + Math.round(k.wind_gusts_10m) + '<small> km/h</small></b><span>Böen</span></div><div class="tile"><b>' + Math.round(k.temperature_2m) + '<small> °C</small></b><span>' + FBWeather.sky(k.cloud_cover, k.precipitation) + ' ' + Math.round(k.cloud_cover) + ' % Wolken' + (k.precipitation > 0.1 ? ' · Regen ' + num(k.precipitation, 1) + ' mm' : '') + '</span></div></div><div style="margin-top:8px">' + o.hints.map(esc).join(' · ') + '</div>'
+      }).catch((e) => { c.querySelector('.fcond').textContent = 'Wetter nicht verfügbar: ' + e.message })
+      forecastPanel(f, c.querySelector('.fday')).catch(() => { c.querySelector('.fday').textContent = '' })
+      siteInfoBox(c, f, true)
+    }
+    v.appendChild(el('<div class="dim" style="font-size:12px;margin:8px 0">Wetter laut Modell (Open-Meteo), keine Flugfreigabe. Höhenwind, Thermik und Lage vor Ort selbst beurteilen.</div>'))
+  }
+
   function viewPlaces(v) {
-    v.appendChild(chipRow([['db', 'Karte'], ['find', 'Suche'], ['site', 'Meine Starts'], ['landing', 'Meine Landungen'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
+    v.appendChild(chipRow([['fav', '★ Favoriten'], ['db', 'Karte'], ['find', 'Suche'], ['site', 'Meine Starts'], ['landing', 'Meine Landungen'], ['area', 'Fluggebiete']], placeMode, (k) => { placeMode = k; placeSel = null; render() }))
+    if (placeMode === 'fav') { viewFavs(v); return }
     if (placeMode === 'db') { viewDbMap(v); return }
     if (placeMode === 'find') { viewSiteSearch(v); return }
     if (!mem.length) { v.innerHTML += '<div class="empty">Noch keine Flüge.</div>'; return }
