@@ -189,7 +189,8 @@ table.fc tr+tr td{border-top:1px solid var(--line)}
 .v3tools{display:flex;align-items:stretch;gap:4px;margin-top:10px}
 .v3b{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:7px 0 5px;background:#ffffff10;border:1px solid var(--line);border-radius:12px;color:var(--fg)}
 .v3b .ic svg{width:22px;height:22px;display:block;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.v3b small{font-size:10px;color:var(--dim);line-height:1}
+.v3b small{font-size:9.5px;color:var(--dim);line-height:1;max-width:100%;overflow:hidden;text-overflow:clip;white-space:nowrap}
+.v3help{font-size:12px;line-height:1.4;margin:12px 2px calc(env(safe-area-inset-bottom,0px) + 28px)}
 .v3b.on{background:#3da9fc33;border-color:#3da9fc88;color:var(--sky,#3da9fc)}
 .v3b.on small{color:var(--sky,#3da9fc)}
 .v3b:disabled{opacity:.35}

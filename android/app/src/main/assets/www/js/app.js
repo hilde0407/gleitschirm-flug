@@ -1270,8 +1270,8 @@
     const sl = el('<input type="range" class="v3sl" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">')
     const tempoB = el('<button class="v3tp" title="Abspielgeschwindigkeit"></button>')
     const pv = tb(IC.eye, 'Pilot', 'Pilotensicht'), cm = tb(IC.cam, 'Kamera', 'Kamerafahrt'), ou = tb(IC.orbit, 'Außen', 'Außenansicht')
-    const zi = tb(IC.plus, 'Zoom', 'Näher'), zo = tb(IC.minus, 'Zoom', 'Weiter weg'), reset = tb(IC.reset, 'Mitte', 'Ansicht zurücksetzen')
-    const hi = tb(IC.up, 'Höher', 'Gelände stärker überhöhen'), lo = tb(IC.down, 'Flacher', 'Gelände weniger überhöhen')
+    const zi = tb(IC.plus, 'Näher', 'Näher'), zo = tb(IC.minus, 'Weiter', 'Weiter weg'), reset = tb(IC.reset, 'Mitte', 'Ansicht zurücksetzen')
+    const hi = tb(IC.up, 'Höher', 'Gelände stärker überhöhen'), lo = tb(IC.down, 'Flach', 'Gelände weniger überhöhen')
     const sat = tb(IC.sat, styleNow() === 'sat' ? 'Karte' : 'Satellit', 'Karte oder Satellit')
     const vid = tb(IC.rec, 'Video', 'Flug als Video aufnehmen')
     // Tempo: stufenlos, logarithmisch 1× bis 600×; der Regler erscheint auf Tipp auf die Tempo-Taste
@@ -1286,7 +1286,7 @@
     const sepE = () => el('<i class="v3sep"></i>')
     const tools = el('<div class="v3tools"></div>'); tools.append(ou, pv, cm, sepE(), zi, zo, reset, sepE(), hi, lo, sat, sepE(), vid)
     const row = el('<div class="v3pad"></div>'); row.append(line1, tw, tools); body.appendChild(row)
-    const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Kamera: Tippen = nächste Einstellung · Regler = Zeitpunkt · Zahl rechts = Tempo · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
+    const help = el('<div class="dim v3help">Ziehen = drehen · zwei Finger = zoomen · Kamera: Tippen = nächste Einstellung · Zahl rechts = Tempo · grün steigt, rot sinkt</div>'); body.appendChild(help)
     let v = null, token = cur
     const wire = (view, terrain) => {
       cur.v3 = view
