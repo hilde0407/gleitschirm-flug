@@ -902,6 +902,7 @@
       const dist = myPos ? FBSites.dist(myPos.la, myPos.lo, hit.la, hit.lo) : null
       info.className = 'card'
       info.innerHTML = '<div class="row sp"><b style="font-size:1.1rem">' + esc(hit.n) + '</b><span class="chip on" style="min-height:0;padding:3px 10px">' + (hit.t === 'T' ? 'Startplatz' : 'Landeplatz') + '</span></div><div class="dim" style="margin:4px 0">' + (hit.h ? 'Startrichtung ' + esc(hit.h) : hit.t === 'T' ? 'Startrichtung unbekannt' : '') + (dist != null ? (hit.h || hit.t === 'T' ? ' · ' : '') + (dist < 1000 ? Math.round(dist) + ' m' : num(dist / 1000, 1) + ' km') + ' entfernt' : '') + '</div><div id="cond" class="dim">Bedingungen werden geladen …</div>'
+      siteInfoBox(info, hit)
       try {
         const o = await conditions(hit); if (sel !== hit) return
         const c = o.c, cl = { ok: 'var(--up)', warn: '#ffb703', bad: 'var(--down)' }[o.tone]
@@ -954,6 +955,32 @@
     return out
   }
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss')
+  /** Platz-Info online (nur auf Tipp): Beschreibung, Anreise, Regeln von ParaglidingEarth, optional auf Deutsch */
+  function siteInfoBox(info, x) {
+    const box = el('<div style="margin-top:10px"></div>'); info.appendChild(box)
+    const b = el('<button class="btn ghost sm">📖 Beschreibung abrufen</button>'); box.appendChild(b)
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = 'lädt …'
+      let d
+      try { d = await FBSiteInfo.detail(x, http) } catch (e) { b.disabled = false; b.textContent = '📖 Beschreibung abrufen'; box.appendChild(el('<div class="dim" style="font-size:12px;margin-top:6px">Nicht erreichbar (' + esc(e.message) + ') – später erneut versuchen.</div>')); return }
+      box.innerHTML = ''
+      if (!d.fields.length) { box.appendChild(el('<div class="dim" style="font-size:13px">Zu diesem Platz gibt es online keine Beschreibung.</div>')); return }
+      const texts = d.fields.map(([l, v]) => { const n = el('<div style="margin-top:8px"><div class="dim" style="font-size:12px">' + esc(l) + '</div><div style="white-space:pre-wrap;word-break:break-word">' + esc(v) + '</div></div>'); box.appendChild(n); return n.lastChild })
+      const tb = el('<button class="btn ghost sm" style="margin-top:10px">🇩🇪 Auf Deutsch übersetzen</button>'); box.appendChild(tb)
+      let de = false
+      tb.onclick = async () => {
+        if (de) { texts.forEach((t, i) => (t.textContent = d.fields[i][1])); de = false; tb.textContent = '🇩🇪 Auf Deutsch übersetzen'; return }
+        tb.disabled = true; tb.textContent = 'übersetzt …'
+        try {
+          for (let i = 0; i < texts.length; i++) { if (/^[\d.,\s]+$/.test(d.fields[i][1])) continue; texts[i].textContent = await FBSiteInfo.toDe(d.fields[i][1], http) }
+          de = true; tb.textContent = 'Original anzeigen'
+        } catch (e) { tb.textContent = '🇩🇪 Auf Deutsch übersetzen'; box.appendChild(el('<div class="dim" style="font-size:12px;margin-top:6px">Übersetzung nicht möglich: ' + esc(e.message) + '</div>')) }
+        tb.disabled = false
+      }
+      box.appendChild(el('<div class="dim" style="font-size:11px;margin-top:8px">Quelle: ParaglidingEarth (CC BY-SA), Texte von Piloten, Übersetzung maschinell (MyMemory) – ohne Gewähr.' + (d.url ? ' ' + esc(d.url) : '') + '</div>'))
+    }
+  }
+
   function viewSiteSearch(v) {
     if (!FBSites.count()) {
       v.appendChild(el('<div class="empty"><div class="big">Keine Platzdatenbank geladen</div><p>Lade die Start- und Landeplätze einmalig herunter, dann kannst du hier suchen.</p></div>'))
@@ -1072,7 +1099,7 @@
       if (!hit && window.FBSites && FBSites.count() && placeMode !== 'area') {
         let dh = null, db2 = 26
         for (const q of FBSites.all()) { if (q.t !== dbKind) continue; const p = m.project(q.la, q.lo), d = Math.hypot(p[0] - x, p[1] - y); if (d < db2) { db2 = d; dh = q } }
-        if (dh) { placeSel = null; m.draw(); info.className = 'card'; info.innerHTML = '<b>' + esc(dh.n) + '</b><div class="dim">' + (dh.t === 'T' ? 'Startplatz' : 'Landeplatz') + (dh.h ? ' · Richtung ' + esc(dh.h) : '') + ' · Platzdatenbank (' + esc(dh.c) + ')</div>'; return }
+        if (dh) { placeSel = null; m.draw(); info.className = 'card'; info.innerHTML = '<b>' + esc(dh.n) + '</b><div class="dim">' + (dh.t === 'T' ? 'Startplatz' : 'Landeplatz') + (dh.h ? ' · Richtung ' + esc(dh.h) : '') + ' · Platzdatenbank (' + esc(dh.c) + ')</div>'; siteInfoBox(info, dh); return }
       }
       placeSel = hit ? hit.name : null; m.draw()
       if (hit) {
