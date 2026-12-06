@@ -41,6 +41,7 @@
       canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr)
     }
     self.project = (la, lo) => [W / 2 + worldX(lo, z) - worldX(lon, z), H / 2 + worldY(la, z) - worldY(lat, z)]
+    self.unproject = (x, y) => [latOf(worldY(lat, z) + y - H / 2, z), lonOf(worldX(lon, z) + x - W / 2, z)]
     self.draw = function () {
       if (!W) size()
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
