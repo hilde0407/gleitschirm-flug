@@ -1,0 +1,5 @@
+const P = require('../android/app/src/main/assets/www/js/pdf.js'), fs = require('fs')
+const tr = [], vz = [], prof = []
+for (let i = 0; i < 600; i++) { const a = i / 40; tr.push([47.5 + 0.02 * Math.sin(a) + i * 0.00002, 10.8 + 0.03 * Math.cos(a * 0.8) + i * 0.00003]); vz.push(Math.sin(a * 3) * 3); prof.push([i / 5, 1500 + 600 * Math.sin(a * 0.5) + i]) }
+const pdf = P.flight({ title: 'Flugprotokoll', sub: 'Pilot Test · Lizenz B-123', facts: [['Datum', '06.12.2026'], ['Start', 'Buchenberg 10:12'], ['Landung', 'Pfronten 11:40'], ['Dauer', '1:28 h'], ['Schirm', 'Test 3'], ['Max. Höhe', '2210 m'], ['Steigen gesamt', '1450 m'], ['Strecke', '12,4 km']], track: tr, vario: vz, thermals: [[47.51, 10.82]], start: tr[0], landing: tr[tr.length - 1], prof, notes: ['Schöner Tag, Thermik ab 11 Uhr'], pilot: ['Notfall: Max 0170 1234567'], foot: 'Erstellt mit Flugbuch' })
+fs.writeFileSync('/tmp/flug_test.pdf', pdf, 'latin1'); console.log(pdf.startsWith('%PDF') && pdf.includes('%%EOF') ? 'pdf_test ok' : 'FAIL')

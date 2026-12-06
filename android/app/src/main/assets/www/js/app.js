@@ -499,6 +499,17 @@
   const hmm = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
 
   /** Flugbuch als PDF: alle Flüge chronologisch, je Jahr Summe und Übertrag, Unterschriftszeile */
+  /** Flugprotokoll (eine Seite, PDF) für einen Flug */
+  function flightPdf(r, fixes, a) {
+    const s = a.summary, pl = PILOT(), i0 = s.takeoffIdx, i1 = s.landingIdx, n = i1 - i0 + 1, k = Math.max(1, Math.ceil(n / 400))
+    const tr = [], vz = [], prof = []
+    for (let i = i0; i <= i1; i += k) { tr.push([fixes[i].lat, fixes[i].lon]); vz.push(a.vario[i] || 0); prof.push([(fixes[i].t - fixes[i0].t) / 60000, fixes[i].alt]) }
+    const we = (() => { try { return FBXC.wind(fixes, a.thermals) } catch (e) { return null } })()
+    const facts = [['Datum', fmtDate(s.takeoffTimeMs)], ['Start', (r.site || 'Startplatz') + ' ' + hmm(s.takeoffTimeMs)], ['Landung', (r.landing || 'Landeplatz') + ' ' + hmm(s.landingTimeMs)], ['Dauer', hm(s.durationS) + ' h'], ['Schirm', r.glider || '–'], ['Starthöhe', Math.round(s.takeoffAlt) + ' m'], ['Max. Höhe', Math.round(s.maxAlt) + ' m'], ['Steigen gesamt', Math.round(s.totalClimb) + ' m'], ['Max. Steigen', '+' + num(s.maxClimb, 1) + ' m/s'], ['Max. Sinken', num(s.maxSink, 1) + ' m/s'], ['Strecke', num(s.trackLengthM / 1000, 1) + ' km'], ['Luftlinie', num(s.straightDistM / 1000, 1) + ' km'], ['Thermiken', s.thermalCount + ' (bestes +' + num(s.bestThermalClimb, 1) + ' m/s)'], ['Ø Geschwindigkeit', num(s.avgSpeedKmh, 0) + ' km/h'], ['Wind (geschätzt)', we ? FBXC.dirTxt(we.from) + ' ' + Math.round(we.kmh) + ' km/h' : '–'], ['Wetter am Start', r.wx ? FBXC.dirTxt(r.wx.wd) + ' ' + Math.round(r.wx.ws) + ' km/h, ' + Math.round(r.wx.t) + ' °C' : '–']]
+    const pilot = []; if (pl.n) pilot.push(pl.n + (pl.l ? ' · Lizenz ' + [pl.lt, pl.l].filter(Boolean).join(' ') : '') + (pl.v ? ' · ' + pl.v : ''))
+    if (pl.ins) pilot.push('Haftpflicht: ' + pl.ins + (pl.ip ? ' · Policen-Nr. ' + pl.ip : ''))
+    return FBPDF.flight({ title: 'Flugprotokoll', sub: (r.site || 'Flug') + ' · ' + fmtDate(s.takeoffTimeMs) + (pl.n ? ' · ' + pl.n : ''), facts, track: tr, vario: vz, thermals: a.thermals.map((t) => [t.lat, t.lon]), start: tr[0], landing: tr[tr.length - 1], prof, pilot, notes: String(r.note || '').split(/\n/).filter(Boolean), foot: 'Erstellt mit Flugbuch ' + appVer() + ' · Auswertung aus GPS-Daten, ohne Gewähr' })
+  }
   async function exportPdf(sharing) {
     if (!mem.length) return toast('Noch keine Flüge')
     const sets = SET(), pl = sets.pilot || {}
@@ -563,6 +574,21 @@
       ['5. Wind', ['ok']]] }
   ]
   const customCheck = () => (Array.isArray(SET().check) && SET().check.length ? SET().check : null)
+  /** Kurze Systemprüfung nach dem Startcheck: zeigt, was für den Flug bereit ist, dann Start */
+  function sysCheck(go) {
+    const RO = jget('fb_rec', {}), rows = []
+    const add = (ok, t, sub) => rows.push('<div class="row" style="gap:12px;padding:10px 0;border-bottom:1px solid #ffffff14;align-items:flex-start"><span style="font-size:1.3rem;color:' + (ok ? 'var(--up)' : '#ffb703') + '">' + (ok ? '✔' : '▲') + '</span><span><b>' + esc(t) + '</b><div class="dim" style="font-size:13px">' + esc(sub) + '</div></span></div>')
+    const cd = cardData()
+    add(!!cd, cd ? 'Notfallkarte bereit' : 'Keine Notfallkarte', cd ? cd.lines[0] + (cd.calls.length ? ' · ' + cd.calls.length + ' Kontakt' + (cd.calls.length > 1 ? 'e' : '') : ' · kein Notfallkontakt mit Telefon') : 'Unter Mehr › Pilot Notfallkontakt eintragen und in den Einstellungen die Notfallkarte einschalten')
+    let an = 0; try { an = FBAir.status().n } catch (e) { /* egal */ }
+    add(RO.airOn !== false && an > 0, RO.airOn === false ? 'Luftraumwarnung aus' : an > 0 ? 'Luftraumdaten geladen' : 'Keine Luftraumdaten', RO.airOn === false ? 'In den Einstellungen der Aufzeichnung einschalten' : an > 0 ? an + ' Lufträume im Speicher' : 'Unter Mehr › Lufträume Schlüssel eintragen und Gebiet laden')
+    add(RO.snd !== false, RO.snd === false ? 'Vario-Töne aus' : 'Vario-Töne an', 'Lautstärke ' + (RO.vol || 80) + ' %')
+    add(navigator.onLine !== false, navigator.onLine === false ? 'Kein Internet' : 'Internet vorhanden', 'Für Karten und fehlende Luftraumkacheln. Aufgezeichnet wird auch ohne.')
+    rows.push('<div class="dim" style="font-size:13px;margin-top:10px">GPS wird nach dem Start gesucht: erst losfliegen, wenn oben „GPS ±“ steht.</div>')
+    const m = el('<div class="modal" style="align-items:flex-start"><div class="card"><b style="font-size:1.15rem">Bereit zum Start?</b>' + rows.join('') + '<div class="row sp" style="margin-top:14px"><button class="btn ghost" id="scb">Zurück</button><button class="btn rstart" id="scg">● Starten</button></div></div></div>')
+    document.body.appendChild(m)
+    $('#scb', m).onclick = () => m.remove(); $('#scg', m).onclick = () => { m.remove(); go() }
+  }
   function openCheck(then) {
     const lists = CHECKS.map((c) => ({ k: c.k, n: c.n, sub: c.sub, g: c.g }))
     if (customCheck()) lists.push({ k: 'own', n: 'Eigene Liste', sub: 'Von dir festgelegt', g: [['', customCheck()]] })
@@ -1521,7 +1547,7 @@
       if (fx.length < 20) { toast('Zu wenige Punkte aufgezeichnet'); Android.recDiscard(); lastOn = null; paint(); return }
       const dt = new Date(fx[0].t), nm = 'Aufzeichnung ' + dt.toLocaleDateString('de-DE') + ' ' + dt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
       let r = 'bad'; try { r = await addFlight(nm, fx, {}) } catch (e) {}
-      if (r === 'added') { Android.recDiscard(); mem.sort((x, y) => y.summary.takeoffTimeMs - x.summary.takeoffTimeMs); const id = 'f' + FBCore.analyze(fx).summary.takeoffTimeMs; closeRec(); render(); toast('Flug gespeichert'); openDetail(id) }
+      if (r === 'added') { Android.recDiscard(); mem.sort((x, y) => y.summary.takeoffTimeMs - x.summary.takeoffTimeMs); const id = 'f' + FBCore.analyze(fx).summary.takeoffTimeMs; closeRec(); render(); toast('Flug gespeichert'); openDetail(id); setTimeout(async () => { try { const rr = mem.find((q) => q.id === id) || mem[0]; if (rr && await ask('Flug gespeichert. IGC-Datei jetzt teilen (z. B. an XContest oder DHV-XC)?', 'IGC teilen', false)) share(new Date(rr.summary.takeoffTimeMs).toISOString().slice(0, 10) + (rr.site ? '-' + rr.site.replace(/[^A-Za-z0-9ÄÖÜäöüß]+/g, '_') : '') + '.igc', 'application/octet-stream', btoa(unescape(encodeURIComponent(FBCore.writeIgc(toFixes(rr), '', rr.glider))))) } catch (e) { /* egal */ } }, 600) }
       else if (r === 'dup') { Android.recDiscard(); closeRec(); render(); toast('Flug war schon gespeichert') }
       else { toast('Kein Flug erkannt – Aufzeichnung bleibt erhalten'); lastOn = null; paint() }
     }
@@ -1539,7 +1565,7 @@
         b.innerHTML = (left ? '<div class="card"><b>Gespeicherte Aufzeichnung gefunden</b><div class="dim">Die letzte Aufzeichnung wurde noch nicht als Flug gespeichert.</div><div class="row" style="margin-top:8px"><button class="btn" id="rsv">Als Flug speichern</button><button class="btn ghost" id="rdi">Verwerfen</button></div></div>' : '') +
           '<div class="card"><b>Neue Aufzeichnung</b><div class="dim" style="margin:4px 0 10px">Starte kurz vor dem Start am Startplatz. Die App zeichnet GPS-Position und Höhe jede Sekunde auf; Start, Landung, Thermik und Hangflug werden danach automatisch erkannt. Beim ersten Mal fragt Android nach der Standortfreigabe.</div><button class="btn ghost" id="rchk" style="width:100%;margin-bottom:8px">✔ Vorflug-Check</button><button class="btn rstart" id="rgo">● Aufzeichnung starten</button></div>'
         $('#rchk', b).onclick = () => openCheck()
-        $('#rgo', b).onclick = async () => { if (left && !(await ask('Die gespeicherte Aufzeichnung bleibt erhalten und wird mit der neuen verbunden. Trotzdem starten?', 'Starten', false))) return; Android.recStart(); setTimeout(paint, 700) }
+        $('#rgo', b).onclick = async () => { if (left && !(await ask('Die gespeicherte Aufzeichnung bleibt erhalten und wird mit der neuen verbunden. Trotzdem starten?', 'Starten', false))) return; const go = () => { Android.recStart(); setTimeout(paint, 700) }; if (jget('fb_rec', {}).pre === false) go(); else openCheck(() => sysCheck(go)) }
         if (left) { $('#rsv', b).onclick = () => finish(); $('#rdi', b).onclick = async () => { if (await ask('Aufzeichnung wirklich verwerfen?', 'Verwerfen', true)) { Android.recDiscard(); lastOn = null; paint() } } }
       }
       lastOn = on; lastN = st.file
@@ -1586,7 +1612,7 @@
       if (st.age < 5000 && st.lat) { lastPt = [st.lat, st.lon]; const l = trail[trail.length - 1]; if (!l || Math.abs(l[0] - st.lat) + Math.abs(l[1] - st.lon) > 0.00004) trail.push(lastPt); if (follow) tmap.setView(st.lat, st.lon) ; else tmap.draw() }
     }
     // Töne und Höhenwarnung (bleibt beim Neuzeichnen der Aufzeichnungsansicht stehen)
-    const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true, airOn: true, lock: true, lkMed: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
+    const RO = Object.assign({ snd: true, vol: 80, climb: 0.3, sink: -2.5, ceil: 0, floor: 0, vibe: true, airOn: true, lock: true, lkMed: true, pre: true }, (() => { try { return JSON.parse(localStorage.getItem('fb_rec') || '{}') } catch (e) { return {} } })())
     const pushOpts = () => { try { localStorage.setItem('fb_rec', JSON.stringify(RO)) } catch (e) { /* egal */ } try { window.Android && Android.recOpts && Android.recOpts(JSON.stringify(Object.assign({}, RO, { card: cardData() }))) } catch (e) { /* egal */ } }
     const sw = (id, t, sub) => '<label class="setrow"><span class="st"><b>' + t + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</span><input type="checkbox" class="sw" id="' + id + '"></label>'
     const sl2 = (id, vid, t, min, max, step) => '<div class="setsl"><div class="row sp"><b>' + t + '</b><span class="dim" id="' + vid + '"></span></div><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '"></div>'
@@ -1598,18 +1624,18 @@
       '<div class="setgrid"><div><label>Obergrenze (m MSL)</label><input type="number" id="oce" inputmode="numeric" min="0" step="50" placeholder="0 = aus"></div><div><label>Untergrenze (m MSL)</label><input type="number" id="ofl" inputmode="numeric" min="0" step="50" placeholder="0 = aus"></div></div>' +
       sw('ovi', 'Vibration', 'bei Höhenwarnung') +
       '<div class="seth">Luftraum</div>' + sw('oair', 'Luftraumwarnung', 'Daten unter ⚙ Lufträume') +
-      '<div class="seth">Sicherheit</div>' + sw('olk', 'Notfallkarte auf dem Sperrbildschirm', 'Pilot, Lizenz, Notfallkontakte') + sw('olm', 'Mit Notfallinfo', 'Blutgruppe, Allergien') +
+      '<div class="seth">Sicherheit</div>' + sw('ochk', 'Startcheck vor der Aufzeichnung', 'Checkliste und Bereitschaftsprüfung') + sw('olk', 'Notfallkarte auf dem Sperrbildschirm', 'Pilot, Lizenz, Notfallkontakte') + sw('olm', 'Mit Notfallinfo', 'Blutgruppe, Allergien') +
       '<div class="dim" style="font-size:12px;margin-top:8px;line-height:1.45">Die Notfallkarte ist ohne Entsperren lesbar, solange aufgezeichnet wird. Daten unter Mehr › Pilot. In den Handy-Einstellungen muss für den Sperrbildschirm „Alle Benachrichtigungsinhalte“ gewählt sein. Höhen- und Luftraumwarnung nutzen die GPS-Höhe, ohne Gewähr.</div></div>')
     d.appendChild(so)
     const sync = () => {
       $('#osnd', so).checked = RO.snd; $('#ovol', so).value = RO.vol; $('#ocl', so).value = RO.climb; $('#osk', so).value = RO.sink
-      $('#oce', so).value = RO.ceil || ''; $('#ofl', so).value = RO.floor || ''; $('#ovi', so).checked = RO.vibe; $('#oair', so).checked = RO.airOn; $('#olk', so).checked = RO.lock !== false; $('#olm', so).checked = RO.lkMed !== false; $('#olm', so).disabled = RO.lock === false
+      $('#oce', so).value = RO.ceil || ''; $('#ofl', so).value = RO.floor || ''; $('#ovi', so).checked = RO.vibe; $('#oair', so).checked = RO.airOn; $('#olk', so).checked = RO.lock !== false; $('#ochk', so).checked = RO.pre !== false; $('#olm', so).checked = RO.lkMed !== false; $('#olm', so).disabled = RO.lock === false
       $('#ovolv', so).textContent = RO.vol + ' %'; $('#oclv', so).textContent = '+' + (+RO.climb).toFixed(1) + ' m/s'; $('#oskv', so).textContent = (+RO.sink).toFixed(1) + ' m/s'
     }
     sync(); pushOpts()
     const bind = (id, key, conv) => { $(id, so).oninput = (e) => { RO[key] = conv(e.target); sync(); pushOpts() } }
     bind('#osnd', 'snd', (t) => t.checked); bind('#ovol', 'vol', (t) => +t.value); bind('#ocl', 'climb', (t) => +t.value); bind('#osk', 'sink', (t) => +t.value)
-    bind('#oce', 'ceil', (t) => +t.value || 0); bind('#ofl', 'floor', (t) => +t.value || 0); bind('#ovi', 'vibe', (t) => t.checked); bind('#oair', 'airOn', (t) => t.checked); bind('#olk', 'lock', (t) => t.checked); bind('#olm', 'lkMed', (t) => t.checked)
+    bind('#oce', 'ceil', (t) => +t.value || 0); bind('#ofl', 'floor', (t) => +t.value || 0); bind('#ovi', 'vibe', (t) => t.checked); bind('#oair', 'airOn', (t) => t.checked); bind('#olk', 'lock', (t) => t.checked); bind('#ochk', 'pre', (t) => t.checked); bind('#olm', 'lkMed', (t) => t.checked)
     $('#otu', so).onclick = () => { try { Android.recTest(3) } catch (e) { /* egal */ } }
     $('#otd', so).onclick = () => { try { Android.recTest(-3.5) } catch (e) { /* egal */ } }
     try { const s0 = recSt(); $('#obaro', so).textContent = s0.baro ? 'Luftdrucksensor gefunden – das Vario misst damit genauer als per GPS.' : 'Kein Luftdrucksensor gefunden – das Vario wird aus der GPS-Höhe berechnet (träger).' } catch (e) { /* egal */ }
@@ -1719,6 +1745,12 @@
       $('#phadd', pc).onclick = () => $('#phin', pc).click()
       $('#phin', pc).onchange = async (e) => { r.photos = r.photos || []; for (const f of [...e.target.files]) { if (r.photos.length >= 6) break; const u = await shrink(f); if (u) r.photos.push(u) } await save(r); draw() }
       draw()
+    }
+    {
+      const fc = el('<div class="card"><b>Flugprotokoll</b><div class="dim" style="font-size:13px;margin:4px 0 8px">Eine Seite mit Daten, Streckenkarte und Höhenprofil, zum Beispiel für Verein, Versicherung oder Wettkampf.</div><div class="row" style="gap:8px"><button class="btn ghost" id="fpsv">PDF speichern</button><button class="btn ghost" id="fpsh">PDF teilen</button></div></div>'); body.appendChild(fc)
+      const mk = () => { try { return { name: 'Flugprotokoll-' + new Date(s.takeoffTimeMs).toISOString().slice(0, 10) + (r.site ? '-' + r.site.replace(/[^A-Za-z0-9ÄÖÜäöüß]+/g, '_') : '') + '.pdf', data: btoa(flightPdf(r, fixes, a)) } } catch (e) { toast('PDF nicht möglich: ' + e.message); return null } }
+      $('#fpsv', fc).onclick = () => { const f = mk(); if (!f) return; if (window.Android && Android.saveFile) Android.saveFile(f.name, 'application/pdf', f.data); else { const a2 = document.createElement('a'); a2.href = 'data:application/pdf;base64,' + f.data; a2.download = f.name; a2.click() } }
+      $('#fpsh', fc).onclick = () => { const f = mk(); if (f) share(f.name, 'application/pdf', f.data) }
     }
     const ex = el('<div class="card"><div class="row"><button class="btn ghost" id="eigc">IGC speichern</button><button class="btn ghost" id="egpx">GPX speichern</button></div><div class="row" style="margin-top:8px"><button class="btn ghost" id="sigc">IGC teilen</button><button class="btn ghost" id="sgpx">GPX teilen</button></div><div class="row" style="margin-top:8px"><button class="btn ghost" id="edel" style="color:#ff5a5f">Flug löschen</button></div></div>')
     body.appendChild(ex)

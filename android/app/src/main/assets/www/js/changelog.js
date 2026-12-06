@@ -1,5 +1,6 @@
 // Änderungsprotokoll der App (neueste Version zuerst). Bei jeder Änderung hier ergänzen und versionName in android/app/build.gradle anpassen.
 window.FB_CHANGES = [
+  { v: '1.3.0', d: '2026-12-06', t: ['Flugprotokoll als PDF pro Flug (eine Seite: Daten, Streckenkarte, Höhenprofil, Pilot) – speichern oder teilen', 'Nach der Landung: Angebot, die IGC-Datei sofort zu teilen (XContest, DHV-XC)', 'Vor der Aufzeichnung: Startcheck und Systemprüfung (GPS, Akku, Berechtigungen); abschaltbar unter Aufzeichnung', 'Notfallkarte zeigt die letzte bekannte Position mit Koordinaten und Kartenlink, Teilen-Knopf'] },
   { v: '1.2.2', d: '2026-12-06', t: ['Windkarte: Animation noch langsamer'] },
   { v: '1.2.1', d: '2026-12-06', t: ['Windkarte: weniger Strömungslinien, dadurch übersichtlicher'] },
   { v: '1.2.0', d: '2026-12-06', t: ['Favoriten: Windpfeil in der Liste (Richtung, in die der Wind weht) und Knopf „Wind“ in der Ansicht, der die Karte mit Windströmung am Platz öffnet', 'Flug-Detail: Wetter am Start vergleicht die im Flug geschätzte Thermikhöhen-Windrichtung und -stärke mit dem Modell am Boden'] },

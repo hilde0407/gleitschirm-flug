@@ -55,9 +55,17 @@ public class RecorderService extends Service implements LocationListener, Sensor
     private double altLP = Double.NaN; private long lastLP = 0;
     private final double[] hist = new double[8]; private final long[] histT = new long[8]; private int hi = 0, hn = 0; private long lastPush = 0;
     private double bVario = 0; private boolean baroOk = false;
-    private Thread tick;
+    private Thread tick; private long lastNote = 0;
     private long lastT = 0;
 
+
+    /** Letzte bekannte Position als Text ("47.12345, 10.12345 (Höhe 1234 m, vor 2 min)") oder null */
+    static String posText() {
+        if (lastFixMs <= 0 || (lat == 0 && lon == 0)) return null;
+        long min = Math.max(0, (System.currentTimeMillis() - lastFixMs) / 60000);
+        return String.format(Locale.US, "%.5f, %.5f (Höhe %d m, %s)", lat, lon, Math.round(alt), min < 1 ? "gerade eben" : "vor " + min + " min");
+    }
+    static String posLink() { return String.format(Locale.US, "https://www.google.com/maps?q=%.5f,%.5f", lat, lon); }
 
     /** Pilotendaten für die Notfallkarte (von der App geliefert), null = nicht freigegeben */
     static org.json.JSONObject card(Context c) {
@@ -72,7 +80,7 @@ public class RecorderService extends Service implements LocationListener, Sensor
         nm.createNotificationChannel(ch);
         try { nm.deleteNotificationChannel("rec"); } catch (Exception ignored) { }
         org.json.JSONObject cd = card(c);
-        Notification.Builder b = new Notification.Builder(c, CH).setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setContentTitle("Flugbuch zeichnet auf");
+        Notification.Builder b = new Notification.Builder(c, CH).setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setOnlyAlertOnce(true).setContentTitle("Flugbuch zeichnet auf");
         int fl = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         if (cd == null) {
             b.setContentText("Tippen zum Öffnen").setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), fl));
@@ -80,6 +88,8 @@ public class RecorderService extends Service implements LocationListener, Sensor
             try {
                 org.json.JSONArray l = cd.getJSONArray("lines"); StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < l.length(); i++) { if (i > 0) sb.append('\n'); sb.append(l.getString(i)); }
+                String pt = posText();
+                if (pt != null) { sb.append("\nLetzte Position: ").append(pt).append('\n').append(posLink()); }
                 b.setContentText(l.getString(0) + " · Tippen: Notfallkarte").setStyle(new Notification.BigTextStyle().bigText(sb.toString()))
                         .setVisibility(Notification.VISIBILITY_PUBLIC)
                         .setContentIntent(PendingIntent.getActivity(c, 1, new Intent(c, EmergencyActivity.class), fl));
@@ -126,7 +136,7 @@ public class RecorderService extends Service implements LocationListener, Sensor
         Sensor ps = sm.getDefaultSensor(Sensor.TYPE_PRESSURE);
         hasBaro = ps != null;
         if (ps != null) sm.registerListener(this, ps, SensorManager.SENSOR_DELAY_GAME);
-        tick = new Thread(new Runnable() { @Override public void run() { while (running) { try { Thread.sleep(250); } catch (InterruptedException e) { return; } update(); } } });
+        tick = new Thread(new Runnable() { @Override public void run() { while (running) { try { Thread.sleep(250); } catch (InterruptedException e) { return; } update(); long nw = System.currentTimeMillis(); if (nw - lastNote > 60000) { lastNote = nw; if (card(RecorderService.this) != null) refreshNote(RecorderService.this); } } } });
         tick.setDaemon(true); tick.start();
         count = 0;
         try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(file(this)))) { while (r.readLine() != null) count++; } catch (Exception ignored) { }
