@@ -48,19 +48,34 @@
     return out.filter((s) => { const k = s.t + s.n + s.la.toFixed(4) + s.lo.toFixed(4); if (seen.has(k)) return false; seen.add(k); return true })
   }
 
-  /** GeoJSON (Features mit Point) -> gleiche Struktur */
-  function parseGeo(text, iso) {
+  /** Ausrichtung aus unterschiedlichen Schreibweisen lesen: {N:2,..} / "N, NE" / ["N","NE"] */
+  function dirsFrom(p) {
+    const DEN = { NO: 'NE', O: 'E', SO: 'SE' }, norm = (t) => DEN[t] || t
+    for (const k of ['orientations', 'orientation', 'directions', 'direction', 'dir', 'wind', 'wind_dir', 'exposition']) {
+      const v = p[k]; if (v == null || v === '') continue
+      if (Array.isArray(v)) { const d = v.map((x) => norm(String(x).toUpperCase())).filter((x) => DIRS.includes(x)); if (d.length) return d }
+      else if (typeof v === 'string') { const d = (v.toUpperCase().match(/\b(NE|NO|SE|SO|SW|NW|N|E|O|S|W)\b/g) || []).map(norm); if (d.length) return [...new Set(d)] }
+      else if (typeof v === 'object') { const good = DIRS.filter((d) => +v[d] === 2), ok = good.length ? good : DIRS.filter((d) => +v[d] === 1); if (ok.length) return ok }
+    }
+    const good = DIRS.filter((d) => +p[d] === 2), ok = good.length ? good : DIRS.filter((d) => +p[d] === 1)
+    return ok
+  }
+
+  /** GeoJSON (Features mit Point) -> gleiche Struktur. opt.box = [süd, nord, west, ost] filtert auf ein Land */
+  function parseGeo(text, iso, opt) {
     let j; try { j = JSON.parse(text) } catch (e) { return [] }
-    const out = []
+    const out = [], box = opt && opt.box
     for (const f of (j && j.features) || []) {
-      const g = f.geometry && f.geometry.coordinates, p = f.properties || {}
-      if (!g || !p.name) continue
+      let g = f.geometry && f.geometry.coordinates; const p = f.properties || {}
+      if (g && Array.isArray(g[0])) g = g[0]
+      const name = p.name || p.title || p.site || p.n
+      if (!g || !name) continue
       const la = +g[1], lo = +g[0]; if (!isFinite(la) || !isFinite(lo)) continue
-      const o = p.orientations || p
-      const good = DIRS.filter((d) => +o[d] === 2), ok = good.length ? good : DIRS.filter((d) => +o[d] === 1)
-      const h = ok.length && ok.length < 8 ? ok.map((d) => DE_DIR[d] || d).join(', ') : ''
-      const landing = /land/i.test(String(p.type || p.kind || ''))
-      out.push({ n: String(p.name).slice(0, 60), la: Math.round(la * 1e5) / 1e5, lo: Math.round(lo * 1e5) / 1e5, t: landing ? 'L' : 'T', h, c: iso, id: String(p.pge_site_id || p.id || '') })
+      if (box && (la < box[0] || la > box[1] || lo < box[2] || lo > box[3])) continue
+      const cc = String(p.country || p.countryCode || p.cc || '').toUpperCase(); if (opt && opt.strict && cc.length === 2 && cc !== iso) continue
+      const d = dirsFrom(p), h = d.length && d.length < 8 ? d.map((x) => DE_DIR[x] || x).join(', ') : ''
+      const landing = /land/i.test(String(p.type || p.kind || p.site_type || ''))
+      out.push({ n: String(name).slice(0, 60), la: Math.round(la * 1e5) / 1e5, lo: Math.round(lo * 1e5) / 1e5, t: landing ? 'L' : 'T', h, c: iso, id: String(p.pge_site_id || p.id || '') })
     }
     return out
   }
@@ -79,7 +94,7 @@
     q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error)
   }))
   const tx = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction('c', mode), r = fn(t.objectStore('c')); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error) }) }
-  const rebuild = (store) => { all = []; for (const k of Object.keys(store)) all.push(...(store[k].sites || [])) }
+  const rebuild = (store) => { all = []; const seen = new Set(); for (const k of Object.keys(store)) for (const x of store[k].sites || []) { const key = x.t + '|' + x.n.toLowerCase() + '|' + x.la.toFixed(3) + '|' + x.lo.toFixed(3); if (seen.has(key)) continue; seen.add(key); all.push(x) } }
   async function init() {
     try {
       const d = await db(), store = {}
@@ -144,6 +159,21 @@
     return out
   }
 
+  const VELI = 'https://data.velivole.fr/data/launch_sites.min.geojson'
+  let veliText = ''
+  /** Zweite Quelle: Startplatzliste von Velivole (GeoJSON, ganz Europa), gefiltert auf das Land */
+  async function loadVeli(iso, http, say, stop) {
+    stop(); say(iso + ': Velivole-Liste …', 0.2)
+    if (!veliText) {
+      const r = await http({ url: VELI, method: 'GET', headers: { Accept: '*/*', 'User-Agent': 'Flugbuch/1.0 (Android)' } })
+      if (r.status < 200 || r.status >= 300) throw new Error('Velivole HTTP ' + r.status)
+      veliText = String(r.body || '')
+    }
+    const sites = parseGeo(veliText, iso, { box: BOX[iso], strict: true })
+    if (!sites.length) throw new Error('Velivole: keine Plätze für ' + iso)
+    return sites
+  }
+
   /** Ersatzquelle OpenStreetMap über Overpass */
   async function loadOsm(iso, http, say, stop) {
     const q = '[out:json][timeout:180];area["ISO3166-1"="' + iso + '"][admin_level=2]->.a;nwr["sport"="free_flying"](area.a);out center tags;'
@@ -179,9 +209,14 @@
     }
     const bx = BOX[iso]
     const viaOsm = async (why) => {
-      const os = await loadOsm(iso, http, say, stop)
-      notes[iso] = 'ParaglidingEarth nicht nutzbar (' + why + ') – Plätze aus OpenStreetMap'
-      say(iso + ': speichere …', 0.99); await put(iso, os); return os.length
+      let vs = [], vw = '', os = [], ow = ''
+      try { vs = await loadVeli(iso, http, say, stop) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; vw = e.message }
+      try { os = await loadOsm(iso, http, say, stop) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; ow = e.message }
+      if (!vs.length && !os.length) throw new Error(vw + ' | ' + ow)
+      // Velivole: Startplätze (mit Ausrichtung); OpenStreetMap: Landeplätze und Starts, die Velivole nicht kennt
+      const all3 = vs.concat(os.filter((o) => o.t === 'L' || !vs.some((v) => v.t === 'T' && dist(v.la, v.lo, o.la, o.lo) < 200)))
+      notes[iso] = 'ParaglidingEarth nicht nutzbar (' + why + ') – Plätze aus ' + [vs.length ? 'Velivole' : '', os.length ? 'OpenStreetMap' : ''].filter(Boolean).join(' und ')
+      say(iso + ': speichere …', 0.99); await put(iso, all3); return all3.length
     }
     if (!bx) { try { return await viaOsm(errs.join(' | ')) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; throw new Error(errs.concat([e.message]).join(' | ') || 'keine Antwort') } }
     // Kacheln von 2° Breite und 3° Länge
