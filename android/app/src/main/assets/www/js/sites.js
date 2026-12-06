@@ -113,12 +113,15 @@
   const BOX = { DE: [47.2, 55.1, 5.8, 15.1], AT: [46.3, 49.1, 9.5, 17.2], CH: [45.8, 47.9, 5.9, 10.6], IT: [36.6, 47.1, 6.6, 18.6], FR: [41.3, 51.2, -5.2, 9.7] }
   const HOSTS = ['https://www.paragliding.earth', 'https://www.paraglidingearth.com']
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  let pgeDownAt = 0 // ParaglidingEarth zuletzt nicht erreichbar (Serverfehler/keine Antwort): 10 Minuten lang gar nicht erst versuchen
+  const pgeDown = () => Date.now() - pgeDownAt < 600000
+  const serverErr = (m) => /HTTP 5\d\d|HTTP 429|keine Antwort|timeout|Failed|network/i.test(String(m))
   const notes = {} // Hinweis je Land, wenn nicht ParaglidingEarth die Quelle war
 
   /** eine Adresse abfragen (bei 503/429 bis zu 3 Mal mit Pause) -> Plätze oder wirft Fehlertext */
-  async function ask(url, iso, http) {
+  async function ask(url, iso, http, tries) {
     let why = ''
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < (tries || 3); k++) {
       let r
       try { r = await http({ url, method: 'GET', headers: { Accept: '*/*', 'User-Agent': 'Mozilla/5.0 (Android) Flugbuch/1.0' } }) } catch (e) { why = String((e && e.message) || e).slice(0, 40); await sleep(800); continue }
       const body = String(r.body || '')
@@ -130,7 +133,7 @@
         break
       }
       why = 'HTTP ' + r.status
-      if (r.status === 503 || r.status === 429 || r.status === 502) { await sleep(1500 * (k + 1)); continue }
+      if ((r.status === 503 || r.status === 429 || r.status === 502) && k + 1 < (tries || 3)) { await sleep(1500 * (k + 1)); continue }
       break
     }
     throw new Error(why || 'keine Antwort')
@@ -200,25 +203,29 @@
     const stop = () => { if (cancel && cancel()) throw new Error('abgebrochen') }
     say(iso + ': Verbindung …', 0.02)
     const errs = []
-    for (const h of HOSTS) {
+    if (pgeDown()) errs.push('ParaglidingEarth: Server antwortet nicht (übersprungen)')
+    for (const h of pgeDown() ? [] : HOSTS) {
       stop()
       try {
-        const sites = await ask(h + '/api/getCountrySites.php?iso=' + iso.toLowerCase() + '&style=detailled', iso, http)
+        const sites = await ask(h + '/api/getCountrySites.php?iso=' + iso.toLowerCase() + '&style=detailled', iso, http, 1)
         if (sites.length) { say(iso + ': speichere …', 0.99); await put(iso, sites); delete notes[iso]; return sites.length }
-      } catch (e) { errs.push(h.replace(/^https:\/\/(www\.)?/, '') + ': ' + e.message) }
+      } catch (e) { errs.push(h.replace(/^https:\/\/(www\.)?/, '') + ': ' + e.message); if (serverErr(e.message)) { pgeDownAt = Date.now(); break } }
     }
     const bx = BOX[iso]
+    const skipTiles = pgeDown()
     const viaOsm = async (why) => {
       let vs = [], vw = '', os = [], ow = ''
-      try { vs = await loadVeli(iso, http, say, stop) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; vw = e.message }
-      try { os = await loadOsm(iso, http, say, stop) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; ow = e.message }
+      const [rv, ro] = await Promise.allSettled([loadVeli(iso, http, say, stop), loadOsm(iso, http, say, stop)])
+      for (const r of [rv, ro]) if (r.status === 'rejected' && /abgebrochen/.test(String(r.reason && r.reason.message))) throw r.reason
+      if (rv.status === 'fulfilled') vs = rv.value; else vw = String(rv.reason && rv.reason.message)
+      if (ro.status === 'fulfilled') os = ro.value; else ow = String(ro.reason && ro.reason.message)
       if (!vs.length && !os.length) throw new Error(vw + ' | ' + ow)
       // Velivole: Startplätze (mit Ausrichtung); OpenStreetMap: Landeplätze und Starts, die Velivole nicht kennt
       const all3 = vs.concat(os.filter((o) => o.t === 'L' || !vs.some((v) => v.t === 'T' && dist(v.la, v.lo, o.la, o.lo) < 200)))
       notes[iso] = 'ParaglidingEarth nicht nutzbar (' + why + ') – Plätze aus ' + [vs.length ? 'Velivole' : '', os.length ? 'OpenStreetMap' : ''].filter(Boolean).join(' und ')
       say(iso + ': speichere …', 0.99); await put(iso, all3); return all3.length
     }
-    if (!bx) { try { return await viaOsm(errs.join(' | ')) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; throw new Error(errs.concat([e.message]).join(' | ') || 'keine Antwort') } }
+    if (!bx || skipTiles) { try { return await viaOsm(errs.join(' | ')) } catch (e) { if (/abgebrochen/.test(e.message)) throw e; throw new Error(errs.concat([e.message]).join(' | ') || 'keine Antwort') } }
     // Kacheln von 2° Breite und 3° Länge
     const tiles = []
     for (let la = bx[0]; la < bx[1]; la += 1) for (let lo = bx[2]; lo < bx[3]; lo += 1.5) tiles.push([la, Math.min(la + 1, bx[1]), lo, Math.min(lo + 1.5, bx[3])])
@@ -230,9 +237,9 @@
       const q0 = 'north=' + n0 + '&south=' + s0 + '&east=' + e0 + '&west=' + w0
       let got = null
       for (const u of [HOSTS[0] + '/api/getBoundingBoxSites.php?' + q0 + '&style=detailled&limit=500', HOSTS[0] + '/api/getBoundingBoxSites.php?' + q0 + '&limit=500', HOSTS[0] + '/api/geojson/getBoundingBoxSites.php?' + q0 + '&limit=500', HOSTS[1] + '/api/getBoundingBoxSites.php?' + q0 + '&limit=500']) {
-        try { got = await ask(u, iso, http); break } catch (e) { lastWhy = e.message }
+        try { got = await ask(u, iso, http, 1); break } catch (e) { lastWhy = e.message; if (serverErr(e.message)) break }
       }
-      if (got) for (const x of got) all2.set(x.t + x.n + x.la.toFixed(4) + x.lo.toFixed(4), x); else fail++
+      if (got) for (const x of got) all2.set(x.t + x.n + x.la.toFixed(4) + x.lo.toFixed(4), x); else { fail++; if (!all2.size && fail >= 2 && serverErr(lastWhy)) { pgeDownAt = Date.now(); break } }
       await sleep(350)
     }
     if (!all2.size) {

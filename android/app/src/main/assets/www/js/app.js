@@ -553,19 +553,30 @@
   }
 
   function viewMore(v) {
+    const sec = (t) => v.appendChild(el('<div class="dim" style="margin:18px 4px 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase">' + t + '</div>'))
     const row = (ic, t, sub, fn) => { const b = el('<button class="mrow"><i>' + ic + '</i><b>' + t + '</b><span>' + sub + '</span></button>'); b.onclick = fn; v.appendChild(b) }
-    row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
-    row('⛰', 'Platzdatenbank', (window.FBSites && FBSites.count() ? FBSites.count() + ' Plätze' : 'Start- und Landeplätze laden'), () => { tab = 'sitedb'; render() })
-    row('✔', 'Vorflug-Check', 'Checkliste vor dem Start', () => openCheck())
-    row('⚠', 'Lufträume', airSub(), openAir)
-    row('👤', 'Pilot', pilotSub(), () => { tab = 'pilot'; render() })
+    // Pilot ganz oben: Name, Lizenz und was bald fällig ist
+    const P = PILOT(), pa = (() => { try { return pilotAlerts() } catch (e) { return [] } })()
+    const pc = el('<button class="mrow" style="min-height:76px;border-color:#3da9fc66"><i style="width:48px;height:48px;font-size:1.5rem">👤</i><div style="flex:1;min-width:0"><b style="display:block;font-size:1.1rem">' + esc(P.n || 'Pilot anlegen') + '</b><div class="dim" style="font-size:.82rem;margin-top:2px">' + esc(P.n ? (P.l ? 'Lizenz ' + P.l : 'Pilotenprofil') + (pa.length ? ' · ' + pa.length + ' Termin' + (pa.length === 1 ? '' : 'e') + ' bald fällig' : '') : 'Name, Lizenz, Versicherung, Notfall') + '</div></div><span>›</span></button>')
+    pc.onclick = () => { tab = 'pilot'; render() }; v.appendChild(pc)
     row('🛠', 'Ausrüstung und Wartung', gearSub(), () => { tab = 'gear'; render() })
+    row('✔', 'Vorflug-Check', 'Checkliste vor dem Start', () => openCheck())
+    sec('Flugbuch')
     row('✎', 'Flug von Hand eintragen', 'ohne GPS, z. B. ältere Flüge', manualFlight)
-    row('▤', 'Flugbuch als PDF', 'speichern, drucken oder teilen', () => exportPdf(false))
-    row('⇧', 'Flugbuch-PDF teilen', 'per Mail, WhatsApp, Cloud …', () => exportPdf(true))
     row('⇩', 'Flüge importieren', 'IGC, GPX, ZIP oder Sicherung', pick)
+    row('✈', 'Reisen', 'Flüge nach Reise sortiert', () => { tab = 'trips'; render() })
+    row('▤', 'Flugbuch als PDF', 'speichern oder teilen', pdfChoice)
+    sec('Plätze und Luftraum')
+    row('⛰', 'Platzdatenbank', (window.FBSites && FBSites.count() ? FBSites.count() + ' Plätze' : 'Start- und Landeplätze laden'), () => { tab = 'sitedb'; render() })
+    row('⚠', 'Lufträume', airSub(), openAir)
+    sec('Sicherung')
     row('☁', 'Meine Touren und Sicherung', 'abgleichen, sichern, einlesen', () => openMT())
-    v.appendChild(el('<p class="dim" style="margin-top:22px;font-size:13px">Alle Flüge und Orte bleiben auf deinem Handy. Das Internet braucht die App nur für Karten, Gelände und – wenn du es startest – Meine Touren.</p>'))
+    v.appendChild(el('<p class="dim" style="margin-top:22px;font-size:13px">Alle Flüge und Orte bleiben auf deinem Handy. Das Internet braucht die App nur für Karten, Gelände, Wetter, Platzdaten und – wenn du es startest – Meine Touren.</p>'))
+  }
+  function pdfChoice() {
+    const m = el('<div class="modal"><div class="card"><b>Flugbuch als PDF</b><p class="dim" style="font-size:13px">Alle Flüge als Tabelle (DIN A4 quer) mit Unterschriftszeile.</p><div class="col" style="gap:8px;display:flex;flex-direction:column"><button class="btn" id="p1">Speichern oder drucken</button><button class="btn ghost" id="p2">Teilen (Mail, WhatsApp, Cloud …)</button><button class="btn ghost" id="p0">Abbrechen</button></div></div></div>')
+    document.body.appendChild(m)
+    $('#p1', m).onclick = () => { m.remove(); exportPdf(false) }; $('#p2', m).onclick = () => { m.remove(); exportPdf(true) }; $('#p0', m).onclick = () => m.remove()
   }
 
   // ---------- Lufträume (OpenAIP) ----------
@@ -1239,30 +1250,51 @@
     const wrap = el('<div style="position:relative"><canvas class="v3" id="v3g"></canvas><canvas class="v3" id="v3o" style="position:absolute;left:0;top:0;background:none"></canvas><div id="v3msg" class="dim" style="position:absolute;left:12px;top:30px;font-size:13px">Gelände wird geladen …</div></div>')
     body.appendChild(wrap)
     const cg = $('#v3g', wrap), co = $('#v3o', wrap), msg = $('#v3msg', wrap); let gc = cg
-    const row = el('<div class="row" style="margin-top:8px;flex-wrap:wrap"></div>')
-    const play = el('<button class="btn sm">▶ Abspielen</button>'), reset = el('<button class="btn ghost sm">Ansicht</button>'), zi = el('<button class="btn ghost sm">＋</button>'), zo = el('<button class="btn ghost sm">－</button>'), hi = el('<button class="btn ghost sm">Höhe ↑</button>'), lo = el('<button class="btn ghost sm">Höhe ↓</button>')
-    const sat = el('<button class="btn ghost sm">' + (styleNow() === 'sat' ? 'Karte' : 'Satellit') + '</button>')
-    // Tempo: stufenlos, logarithmisch 1× bis 600×
+    // ---- Bedienung: klare Symbole, in Gruppen. Unterhalb des Bilds, im Vollbild darüber und nach kurzer Zeit ausgeblendet ----
+    const SV = (d) => '<svg viewBox="0 0 24 24">' + d + '</svg>'
+    const IC = {
+      play: SV('<path d="M7 4.5v15l13-7.5z" fill="currentColor"/>'), pause: SV('<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/>'),
+      orbit: SV('<circle cx="12" cy="12" r="3.2"/><path d="M4 12a8 4.2 0 0 1 16 0M20 12a8 4.2 0 0 1-16 0" transform="rotate(-25 12 12)"/>'),
+      eye: SV('<path d="M2 12s3.7-6.5 10-6.5S22 12 22 12s-3.7 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+      cam: SV('<rect x="2.5" y="6.5" width="12.5" height="11" rx="2.2"/><path d="M15 10.5l6.5-3.5v10l-6.5-3.5"/>'),
+      plus: SV('<path d="M12 5v14M5 12h14"/>'), minus: SV('<path d="M5 12h14"/>'),
+      reset: SV('<circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>'),
+      up: SV('<path d="M3 19l6.5-10 4 6 2.5-3.5L21 19z"/><path d="M18 3v5M15.5 5.5L18 3l2.5 2.5"/>'),
+      down: SV('<path d="M3 19l6.5-10 4 6 2.5-3.5L21 19z"/><path d="M18 8V3M15.5 5.5L18 8l2.5-2.5"/>'),
+      sat: SV('<path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5"/>'),
+      rec: SV('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.6" fill="currentColor"/>'), stop: SV('<rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor"/>')
+    }
+    const tb = (ic, lab, title) => { const b = el('<button class="v3b" title="' + title + '"><span class="ic">' + ic + '</span><small>' + lab + '</small></button>'); return b }
+    const setIc = (b, ic, lab) => { b.querySelector('.ic').innerHTML = ic; if (lab != null) b.querySelector('small').textContent = lab }
+    const play = el('<button class="v3play" title="Abspielen / Pause"></button>'); play.innerHTML = IC.play
+    const sl = el('<input type="range" class="v3sl" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">')
+    const tempoB = el('<button class="v3tp" title="Abspielgeschwindigkeit"></button>')
+    const pv = tb(IC.eye, 'Pilot', 'Pilotensicht'), cm = tb(IC.cam, 'Kamera', 'Kamerafahrt'), ou = tb(IC.orbit, 'Außen', 'Außenansicht')
+    const zi = tb(IC.plus, 'Zoom', 'Näher'), zo = tb(IC.minus, 'Zoom', 'Weiter weg'), reset = tb(IC.reset, 'Mitte', 'Ansicht zurücksetzen')
+    const hi = tb(IC.up, 'Höher', 'Gelände stärker überhöhen'), lo = tb(IC.down, 'Flacher', 'Gelände weniger überhöhen')
+    const sat = tb(IC.sat, styleNow() === 'sat' ? 'Karte' : 'Satellit', 'Karte oder Satellit')
+    const vid = tb(IC.rec, 'Video', 'Flug als Video aufnehmen')
+    // Tempo: stufenlos, logarithmisch 1× bis 600×; der Regler erscheint auf Tipp auf die Tempo-Taste
     let tempo = 60; try { const k = +localStorage.getItem('fb_speed'); if (k >= 1 && k <= 600) tempo = k } catch (e) {}
-    const tw = el('<div class="tempo"><span class="tl"></span><input type="range" min="0" max="100" step="1"></div>')
+    const tw = el('<div class="tempo" hidden><span class="tl"></span><input type="range" min="0" max="100" step="1"></div>')
     const tr = tw.querySelector('input'), tl = tw.querySelector('.tl')
     const t2p = (t) => Math.round(Math.log(t) / Math.log(600) * 100), p2t = (p) => { const t = Math.pow(600, p / 100); return t < 10 ? Math.round(t * 10) / 10 : Math.round(t) }
     tr.value = t2p(tempo)
-    const tTxt = () => (tl.textContent = '⏩ Tempo ' + tempo + '×')
+    const tTxt = () => { tempoB.textContent = tempo + '×'; tl.textContent = '⏩ Tempo ' + tempo + '×' }
     tTxt()
-    const pv = el('<button class="btn ghost sm">👁 Pilot</button>'), cm = el('<button class="btn ghost sm">🎥 Kamera</button>')
-    const vid = el('<button class="btn ghost sm">🎬 Video</button>')
-    row.append(play, pv, cm, reset, zi, zo, hi, lo, sat, vid); body.appendChild(row)
-    const sl = el('<input type="range" min="' + s.takeoffIdx + '" max="' + s.landingIdx + '" value="' + s.takeoffIdx + '">'); body.appendChild(sl); body.appendChild(tw)
-    const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Kamera: Tippen = nächste Einstellung · oberer Regler = Zeitpunkt, unterer = Tempo · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
+    const line1 = el('<div class="v3l1"></div>'); line1.append(play, sl, tempoB)
+    const sepE = () => el('<i class="v3sep"></i>')
+    const tools = el('<div class="v3tools"></div>'); tools.append(ou, pv, cm, sepE(), zi, zo, reset, sepE(), hi, lo, sat, sepE(), vid)
+    const row = el('<div class="v3pad"></div>'); row.append(line1, tw, tools); body.appendChild(row)
+    const help = el('<div class="dim" style="font-size:12px">Ziehen = drehen/umsehen · zwei Finger = zoomen · Kamera: Tippen = nächste Einstellung · Regler = Zeitpunkt · Zahl rechts = Tempo · grün steigt, rot sinkt stark</div>'); body.appendChild(help)
     let v = null, token = cur
     const wire = (view, terrain) => {
       cur.v3 = view
-      hi.style.display = lo.style.display = pv.style.display = cm.style.display = terrain ? '' : 'none'
-      pv.textContent = '👁 Pilot'
-      view.onStop = () => (play.textContent = '▶ Abspielen')
+      hi.style.display = lo.style.display = pv.style.display = cm.style.display = ou.style.display = terrain ? '' : 'none'
+      view.onStop = () => { play.innerHTML = IC.play; poke() }
       view.onPos = (p) => { sl.value = p }
       v = view
+      setMode3('orbit', true)
     }
     function simple() { // ohne Netz oder ohne WebGL: einfache 3D-Ansicht
       if (cur !== token || cur.tab !== 'd3') return
@@ -1276,16 +1308,23 @@
       tv = new Terrain3D(cg, co, fixes, a.vario, s, { style: styleNow(), onStyleFail: () => toast('Satellitenbild nicht verfügbar'), onReady: () => { msg.hidden = true }, onFail: (e) => { console.log('Gelände:', e && e.message); if (tv) tv.destroy(); simple() } })
       wire(tv, true)
     } catch (e) { simple() }
-    sat.onclick = async () => { if (!v || !v.setStyle) return toast('Nur mit Gelände möglich'); const n = v.getStyle() === 'sat' ? 'map' : 'sat'; await v.setStyle(n); if (v.getStyle() === n) { setStyleNow(n); sat.textContent = n === 'sat' ? 'Karte' : 'Satellit' } }
-    tr.oninput = () => { tempo = p2t(+tr.value); try { localStorage.setItem('fb_speed', tempo) } catch (e) {} tTxt(); if (v) v.speed = tempo }
-    play.onclick = () => { v.speed = tempo; const on = !v.isPlaying(); v.play(on); play.textContent = on ? '❚❚ Pause' : '▶ Abspielen' }
-    sl.oninput = () => { v.play(false); play.textContent = '▶ Abspielen'; v.setPos(+sl.value) }
-    const setMode3 = (m) => { if (!v || !v.setMode) return; const mm = v.getMode() === m ? 'orbit' : m; v.setMode(mm); pv.textContent = mm === 'pilot' ? '🛰 Außen' : '👁 Pilot'; cm.textContent = mm === 'cine' ? '🛰 Außen' : '🎥 Kamera'; hi.disabled = lo.disabled = mm !== 'orbit' }
-    pv.onclick = () => setMode3('pilot'); cm.onclick = () => setMode3('cine')
+    sat.onclick = async () => { poke(); if (!v || !v.setStyle) return toast('Nur mit Gelände möglich'); const n = v.getStyle() === 'sat' ? 'map' : 'sat'; await v.setStyle(n); if (v.getStyle() === n) { setStyleNow(n); setIc(sat, IC.sat, n === 'sat' ? 'Karte' : 'Satellit') } }
+    tempoB.onclick = () => { poke(); tw.hidden = !tw.hidden }
+    tr.oninput = () => { poke(); tempo = p2t(+tr.value); try { localStorage.setItem('fb_speed', tempo) } catch (e) {} tTxt(); if (v) v.speed = tempo }
+    play.onclick = () => { poke(); v.speed = tempo; const on = !v.isPlaying(); v.play(on); play.innerHTML = on ? IC.pause : IC.play }
+    sl.oninput = () => { poke(); v.play(false); play.innerHTML = IC.play; v.setPos(+sl.value) }
+    function setMode3(m, silent) {
+      if (!v || !v.setMode) return
+      if (!silent && v.getMode() === m) m = 'orbit'
+      if (!silent || v.getMode() !== m) v.setMode(m)
+      ou.classList.toggle('on', m === 'orbit'); pv.classList.toggle('on', m === 'pilot'); cm.classList.toggle('on', m === 'cine')
+      hi.disabled = lo.disabled = m !== 'orbit'
+    }
+    ou.onclick = () => { poke(); setMode3('orbit') }; pv.onclick = () => { poke(); setMode3('pilot') }; cm.onclick = () => { poke(); setMode3('cine') }
     // Video: 3D-Flug im gewählten Tempo aufnehmen und teilen (WebM)
     let recV = null
     vid.onclick = () => {
-      if (recV) { recV.stop(); return }
+      poke(); if (recV) { recV.stop(); return }
       if (!v || typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) return toast('Videoaufnahme wird hier nicht unterstützt')
       const secs = (fixes[s.landingIdx].t - fixes[s.takeoffIdx].t) / 1000 / tempo
       if (secs > 150) return toast('Video wäre ' + Math.round(secs / 60) + ' Minuten lang – Tempo erhöhen (max. 2,5 Minuten)')
@@ -1297,35 +1336,42 @@
       const prevStop = v.onStop
       const done = () => { clearInterval(tick); v.onStop = prevStop; if (mr.state !== 'inactive') mr.stop() }
       mr.onstop = () => {
-        recV = null; vid.textContent = '🎬 Video'
+        recV = null; setIc(vid, IC.rec, 'Video'); vid.classList.remove('on')
         const fr = new FileReader(); fr.onload = () => share('Flug-3D-' + new Date(s.takeoffTimeMs).toISOString().slice(0, 10) + '.webm', 'video/webm', String(fr.result).split(',')[1]); fr.readAsDataURL(new Blob(chunks, { type: 'video/webm' }))
       }
-      v.onStop = () => { play.textContent = '▶ Abspielen'; done() }
-      recV = { stop: () => { v.play(false); play.textContent = '▶ Abspielen'; done() } }
-      vid.textContent = '■ Aufnahme beenden'
-      v.setPos(s.takeoffIdx); v.speed = tempo; mr.start(1000); v.play(true); play.textContent = '❚❚ Pause'
+      v.onStop = () => { play.innerHTML = IC.play; done() }
+      recV = { stop: () => { v.play(false); play.innerHTML = IC.play; done() } }
+      setIc(vid, IC.stop, 'Stopp'); vid.classList.add('on')
+      v.setPos(s.takeoffIdx); v.speed = tempo; mr.start(1000); v.play(true); play.innerHTML = IC.pause
       toast('Aufnahme läuft …')
     }
-    // Vollbild: Ansicht füllt den ganzen Bildschirm, Bedienung liegt unten darüber
-    let fs = false, bar = null
+    // Vollbild: Ansicht füllt den ganzen Bildschirm, Bedienung liegt unten darüber und verschwindet nach ein paar Sekunden
+    let fs = false, bar = null, hideT = null
     const ICO_FS = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>', ICO_X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
     const fsb = el('<button class="v3ic" title="Vollbild"></button>'); fsb.innerHTML = ICO_FS; wrap.appendChild(fsb)
+    const showCtl = () => { if (bar) bar.classList.remove('off'); fsb.classList.remove('off') }
+    function poke() { // Bedienung zeigen und Ausblend-Zeit neu starten (nur im Vollbild)
+      showCtl(); clearTimeout(hideT)
+      if (fs) hideT = setTimeout(() => { if (bar) bar.classList.add('off'); fsb.classList.add('off') }, 3500)
+    }
+    wrap.addEventListener('pointerdown', () => poke(), true)
     const setFs = (on) => {
       if (on === fs) return
-      fs = on; cur.fs3d = on
+      fs = on; cur.fs3d = on; clearTimeout(hideT)
       if (on) {
-        wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); wrap.appendChild(bar); bar.append(row, sl, tw)
+        wrap.classList.add('v3fs'); bar = el('<div class="v3bar"></div>'); wrap.appendChild(bar); bar.append(row)
         fsb.innerHTML = ICO_X; fsb.title = 'Vollbild beenden'
       } else {
-        wrap.classList.remove('v3fs'); body.insertBefore(row, help); body.insertBefore(sl, help); body.insertBefore(tw, help)
-        if (bar) bar.remove(); bar = null; fsb.innerHTML = ICO_FS; fsb.title = 'Vollbild'
+        wrap.classList.remove('v3fs'); body.insertBefore(row, help)
+        if (bar) bar.remove(); bar = null; fsb.innerHTML = ICO_FS; fsb.title = 'Vollbild'; showCtl()
       }
+      poke()
       requestAnimationFrame(() => { if (v) v.resize() }); setTimeout(() => { if (v) v.resize() }, 250)
     }
     fsb.onclick = () => setFs(!fs)
-    cur.exitFs3d = () => { if (fs) { setFs(false); return true } return false }
-    reset.onclick = () => v.resetView(); zi.onclick = () => v.zoomBy(1.25); zo.onclick = () => v.zoomBy(0.8)
-    hi.onclick = () => v.exaggerate && v.exaggerate(1.3); lo.onclick = () => v.exaggerate && v.exaggerate(1 / 1.3)
+    cur.exitFs3d = () => { clearTimeout(hideT); if (fs) { setFs(false); return true } return false }
+    reset.onclick = () => { poke(); v.resetView() }; zi.onclick = () => { poke(); v.zoomBy(1.25) }; zo.onclick = () => { poke(); v.zoomBy(0.8) }
+    hi.onclick = () => { poke(); v.exaggerate && v.exaggerate(1.3) }; lo.onclick = () => { poke(); v.exaggerate && v.exaggerate(1 / 1.3) }
     requestAnimationFrame(() => v && v.resize())
   }
 

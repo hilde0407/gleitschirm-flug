@@ -36,17 +36,19 @@
         a = proj(cx - ext, cy + u, base); b = proj(cx + ext, cy + u, base); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke()
       }
       const end = Math.min(pos, n - 1)
+      const stp = Math.max(1, Math.ceil((sum.landingIdx - sum.takeoffIdx) / 1200)) // viele Punkte: nur jeden stp-ten zeichnen
       // Schatten
       ctx.strokeStyle = '#00000066'; ctx.lineWidth = 2; ctx.beginPath()
-      for (let i = sum.takeoffIdx; i <= end; i++) { const p = proj(pts[i][0], pts[i][1], base); i === sum.takeoffIdx ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]) }
+      for (let i = sum.takeoffIdx; i <= end; i += stp) { const p = proj(pts[i][0], pts[i][1], base); i === sum.takeoffIdx ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]) }
       ctx.stroke()
       // Senkrechte Linien alle 30 Punkte
       ctx.strokeStyle = '#ffffff18'; ctx.lineWidth = 1
-      for (let i = sum.takeoffIdx; i <= end; i += 30) { const a = proj(pts[i][0], pts[i][1], pts[i][2]), b = proj(pts[i][0], pts[i][1], base); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke() }
+      for (let i = sum.takeoffIdx; i <= end; i += 30 * stp) { const a = proj(pts[i][0], pts[i][1], pts[i][2]), b = proj(pts[i][0], pts[i][1], base); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke() }
       // Flugbahn
       ctx.lineWidth = 3; ctx.lineCap = 'round'
       let prev = proj(pts[sum.takeoffIdx][0], pts[sum.takeoffIdx][1], pts[sum.takeoffIdx][2])
-      for (let i = sum.takeoffIdx + 1; i <= end; i++) {
+      for (let i = sum.takeoffIdx + stp; i <= end + stp - 1; i += stp) {
+        if (i > end) i = end
         const p = proj(pts[i][0], pts[i][1], pts[i][2])
         ctx.strokeStyle = col(vario[i]); ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); prev = p
       }

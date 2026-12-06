@@ -36,8 +36,39 @@
     const lat0 = fixes[0].lat, lon0 = fixes[0].lon
     const ky = 111320, kx = 111320 * Math.cos(lat0 * Math.PI / 180)
     const pts = fixes.map((f) => [(f.lon - lon0) * kx, (f.lat - lat0) * ky, f.alt])
+    // ---- Flugspur ausdünnen: App-Aufzeichnungen haben sehr viele Punkte (Sekundentakt, mehrere Stunden) ----
+    // Douglas-Peucker in 3D (Meter), höchstens ~1400 Punkte; dazu je Abschnitt Farbklasse nach mittlerem Steigen (0 normal, 1 steigt, 2 sinkt stark)
+    const trk = (() => {
+      const i0 = sum.takeoffIdx, i1 = Math.min(sum.landingIdx, n - 1), keep = new Uint8Array(n); keep[i0] = keep[i1] = 1
+      const dp = (tol) => {
+        keep.fill(0); keep[i0] = keep[i1] = 1
+        const st = [[i0, i1]]
+        while (st.length) {
+          const [i, j] = st.pop(); if (j - i < 2) continue
+          const A = pts[i], B = pts[j], dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2], L = dx * dx + dy * dy + dz * dz
+          let md = 0, mi = -1
+          for (let k = i + 1; k < j; k++) {
+            const P = pts[k]; let t = L ? ((P[0] - A[0]) * dx + (P[1] - A[1]) * dy + (P[2] - A[2]) * dz) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t
+            const d = Math.hypot(P[0] - A[0] - t * dx, P[1] - A[1] - t * dy, (P[2] - A[2] - t * dz) * 1.5)
+            if (d > md) { md = d; mi = k }
+          }
+          if (md > tol && mi > 0) { keep[mi] = 1; st.push([i, mi], [mi, j]) }
+        }
+        let c = 0; for (let k = i0; k <= i1; k++) c += keep[k]; return c
+      }
+      let tol = 1.2; while (dp(tol) > 1400 && tol < 80) tol *= 1.35
+      const idx = []; for (let k = i0; k <= i1; k++) if (keep[k]) idx.push(k)
+      return idx
+    })()
+    const trkCls = (() => { // Farbklasse je Abschnitt [trk[k], trk[k+1]]
+      const o = new Uint8Array(Math.max(0, trk.length - 1))
+      for (let k = 0; k < o.length; k++) { let s2 = 0, c = 0; for (let i = trk[k]; i <= trk[k + 1]; i++) { s2 += vario[i]; c++ } const m = s2 / c; o[k] = m >= 0.5 ? 1 : m <= -2 ? 2 : 0 }
+      return o
+    })()
+    const CLR = ['#ffffff', '#3ddc84', '#ff5a5f']
     let dead = false, ready = false, W = 0, H = 0, dpr = 1, grid = null, style = (hooks.style && TEX[hooks.style]) ? hooks.style : 'map'
     let yaw = 0.6, pitch = 0.55, dist = 1, zoom = 1, zex = 1.5, pos = sum.takeoffIdx, frac = 0, playing = false, timer = null, mode = 'orbit', lyaw = 0, lpit = -0.08
+    let dprCap = 2, ftAvg = 0, ftN = 0
     let camClock = 0, camLast = 0, camK = -1, camAnchor = null, camE = null, camT = null
     let gl, prog, buf, idxBuf, nIdx, tex, uMVP, uTex, heights = null, gx0, gy0, gw, gh, gN, minZ = 1e9, maxZ = -1e9
     let cx = 0, cy = 0, span = 1, baseR = 1000, midZ = 0, maxTex = 2048, MAXG = 250, idxType = 0x1403
@@ -48,7 +79,7 @@
     const padLat = Math.max((b - a) * 0.2, 0.008), padLon = Math.max((d - c) * 0.2, 0.012)
     a -= padLat; b += padLat; c -= padLon; d += padLon
 
-    function size() { dpr = Math.min(window.devicePixelRatio || 1, 2); const r = canvas.getBoundingClientRect(); W = r.width; H = r.height; for (const k of [canvas, overlay]) { k.width = Math.round(W * dpr); k.height = Math.round(H * dpr) } if (gl) gl.viewport(0, 0, canvas.width, canvas.height) }
+    function size() { dpr = Math.min(window.devicePixelRatio || 1, dprCap); const r = canvas.getBoundingClientRect(); W = r.width; H = r.height; for (const k of [canvas, overlay]) { k.width = Math.round(W * dpr); k.height = Math.round(H * dpr) } if (gl) gl.viewport(0, 0, canvas.width, canvas.height) }
 
     // Textur: Karte bzw. Satellitenbild eine Stufe feiner als das Höhenmodell, höchstens 6×6 Kacheln
     async function loadTex(st) {
@@ -106,7 +137,7 @@
       if (!gl) throw new Error('WebGL')
       const u32 = !!gl.getExtension('OES_element_index_uint')
       maxTex = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048)
-      MAXG = u32 ? 400 : 250 // Gitterpunkte je Seite (Uint16-Indizes erlauben nur 250)
+      MAXG = u32 ? 320 : 250 // Gitterpunkte je Seite (Uint16-Indizes erlauben nur 250)
       idxType = u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT
       // DEM-Zoom: höchstens 4×4 Kacheln
       let zd = 14
@@ -212,6 +243,7 @@
     const col = (v) => (v >= 0.5 ? '#3ddc84' : v <= -2 ? '#ff5a5f' : '#ffffff')
     self.draw = function () {
       if (!ready || dead) return
+      const t0 = performance.now()
       const end = Math.min(pos, n - 1), pilot = mode === 'pilot', cine = mode === 'cine', zv = (pilot || cine) ? 1 : zex, tz = (v) => (v - minZ) * zv
       const tn = nowT(), cur = atT(tn)
       if (cine) {
@@ -287,30 +319,38 @@
           o.fillStyle = '#fff'; o.beginPath(); o.arc(pc[0], pc[1], Math.max(2, lw * 0.5), 0, 7); o.fill()
         }
       }
-      const tp = [] // Flugspur bis zum aktuellen Zeitpunkt, zwischen weit auseinanderliegenden Punkten geglättet
       if (!pilot && !cine) {
-        for (let i = sum.takeoffIdx; i <= Math.min(pos, n - 2); i++) {
-          const dt = (fixes[i + 1].t - fixes[i].t) / 1000, k = dt > 3 ? Math.min(10, Math.ceil(dt / 3)) : 1, um = i === pos ? frac : 1
-          for (let j = i === sum.takeoffIdx ? 0 : 1; j <= Math.max(1, Math.ceil(k * um)); j++) { const q = cr(i, Math.min(j / k, um)); q.push(vario[i]); tp.push(q) }
+        // Punkte bis zur aktuellen Position (ausgedünnt), am Ende der genaue aktuelle Punkt
+        const P2 = [], C2 = []
+        for (let k = 0; k < trk.length && trk[k] <= Math.min(pos, n - 1); k++) {
+          if (k > 0 && trk[k] === trk[k - 1] + 1) { // weit auseinanderliegende Messpunkte (seltene Aufzeichnung): weich dazwischen
+            const dts = (fixes[trk[k]].t - fixes[trk[k - 1]].t) / 1000
+            if (dts > 3) { const kk = Math.min(10, Math.ceil(dts / 3)); for (let j = 1; j < kk; j++) { const w = cr(trk[k - 1], j / kk); P2.push(toScreen(w[0], w[1], tz(w[2]))); C2.push(trkCls[k - 1]) } }
+          }
+          const q = pts[trk[k]]; P2.push(toScreen(q[0], q[1], tz(q[2]))); if (k > 0) C2.push(trkCls[k - 1])
         }
-        if (!tp.length) { const q = pts[sum.takeoffIdx].slice(); q.push(0); tp.push(q) }
-        let prev = null
-        for (let i = 0; i < tp.length; i++) {
-          const p = toScreen(tp[i][0], tp[i][1], tz(tp[i][2]))
-          if (i % 25 === 0 && p) { const g = toScreen(tp[i][0], tp[i][1], tz(groundAt(tp[i][0], tp[i][1]))); if (g) { o.strokeStyle = 'rgba(255,255,255,.35)'; o.lineWidth = 1; o.beginPath(); o.moveTo(p[0], p[1]); o.lineTo(g[0], g[1]); o.stroke() } }
-          if (prev && p) { o.strokeStyle = '#000a'; o.lineWidth = 6; o.beginPath(); o.moveTo(prev[0], prev[1]); o.lineTo(p[0], p[1]); o.stroke() }
-          prev = p
+        const cs = toScreen(cur[0], cur[1], tz(cur[2]))
+        if (P2.length) { C2.push(C2.length ? C2[C2.length - 1] : 0); P2.push(cs) } else { P2.push(cs) }
+        // Schatten: ein Linienzug
+        o.strokeStyle = '#000a'; o.lineWidth = 6; o.beginPath(); let pen = false
+        for (const p of P2) { if (!p) { pen = false; continue } if (pen) o.lineTo(p[0], p[1]); else { o.moveTo(p[0], p[1]); pen = true } }
+        o.stroke()
+        // Farbe: je Farbklasse zusammenhängende Läufe in einem Zug
+        o.lineWidth = 3.5; let runC = -1; pen = false
+        for (let i = 1; i < P2.length; i++) {
+          const a0 = P2[i - 1], b0 = P2[i], c0 = C2[i - 1] | 0
+          if (!a0 || !b0) { if (pen) { o.stroke(); pen = false } continue }
+          if (c0 !== runC || !pen) { if (pen) o.stroke(); o.strokeStyle = CLR[c0]; o.beginPath(); o.moveTo(a0[0], a0[1]); runC = c0; pen = true }
+          o.lineTo(b0[0], b0[1])
         }
-        prev = null
-        for (let i = 0; i < tp.length; i++) {
-          const p = toScreen(tp[i][0], tp[i][1], tz(tp[i][2]))
-          if (prev && p) { o.strokeStyle = col(tp[i][3]); o.lineWidth = 3.5; o.beginPath(); o.moveTo(prev[0], prev[1]); o.lineTo(p[0], p[1]); o.stroke() }
-          prev = p
-        }
+        if (pen) o.stroke()
+        // Fußpunkt-Linien zum Gelände, etwa 40 über die Spur verteilt
+        const stp = Math.max(1, Math.round(trk.length / 40)); o.strokeStyle = 'rgba(255,255,255,.3)'; o.lineWidth = 1; o.beginPath()
+        for (let k = 0; k < trk.length && trk[k] <= pos; k += stp) { const q = pts[trk[k]], p = P2[k], g = toScreen(q[0], q[1], tz(groundAt(q[0], q[1]))); if (p && g) { o.moveTo(p[0], p[1]); o.lineTo(g[0], g[1]) } }
+        o.stroke()
         const s0 = toScreen(pts[sum.takeoffIdx][0], pts[sum.takeoffIdx][1], tz(pts[sum.takeoffIdx][2]))
         if (s0) { o.fillStyle = '#9fb'; o.beginPath(); o.arc(s0[0], s0[1], 5, 0, 7); o.fill() }
-        const cp = toScreen(cur[0], cur[1], tz(cur[2]))
-        if (cp) { o.fillStyle = '#ffb703'; o.strokeStyle = '#fff'; o.lineWidth = 2; o.beginPath(); o.arc(cp[0], cp[1], 7, 0, 7); o.fill(); o.stroke() }
+        if (cs) { o.fillStyle = '#ffb703'; o.strokeStyle = '#fff'; o.lineWidth = 2; o.beginPath(); o.arc(cs[0], cs[1], 7, 0, 7); o.fill(); o.stroke() }
       }
       o.fillStyle = '#fff'; o.font = '13px sans-serif'; o.textAlign = 'left'
       const t = Math.round((fixes[end].t - fixes[sum.takeoffIdx].t) / 1000), gh2 = fixes[end].alt - groundAt(pts[end][0], pts[end][1])
@@ -318,7 +358,11 @@
       o.fillText(Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') + ' min   ' + Math.round(fixes[end].alt) + ' m   ' + (vario[end] >= 0 ? '+' : '') + vario[end].toFixed(1) + ' m/s   ' + Math.round(gh2) + ' m über Grund', 10, 20)
       o.textAlign = 'right'; o.font = '10px sans-serif'; o.fillText(TEX[style].attr + ' · Höhen: AWS Terrain Tiles' + (pilot ? ' · Pilotensicht' : cine ? ' · Kamerafahrt' : ' · ×' + zex.toFixed(1) + ' überhöht'), W - 6, H - 6); o.shadowBlur = 0
       if (self.onPos) self.onPos(end)
+      // Bei langsamer Darstellung die Auflösung schrittweise senken (nie unter 1×)
+      const dtm = performance.now() - t0; ftAvg = ftAvg ? ftAvg * 0.9 + dtm * 0.1 : dtm
+      if (++ftN >= 25) { ftN = 0; if (ftAvg > 26 && dprCap > 1) { dprCap = Math.max(1, dprCap - 0.35); size(); ftAvg = 0 } }
     }
+    self.trackPoints = trk.length // (Test) Zahl der gezeichneten Spurpunkte
     self.setPos = (p) => { pos = Math.max(sum.takeoffIdx, Math.min(n - 1, p)); frac = 0; camE = camT = null; self.draw() }
     self.setMode = (m) => { mode = m; lyaw = 0; lpit = -0.08; zoom = 1; camE = camT = null; camK = -1; camLast = 0; self.draw() }
     self.getMode = () => mode
@@ -328,21 +372,23 @@
     self.resetView = () => { yaw = 0.6; pitch = 0.55; zoom = 1; lyaw = 0; lpit = -0.08; self.draw() }
     self.speed = 60 // Flugsekunden pro Sekunde
     self.play = (on) => {
-      playing = on; clearInterval(timer)
+      playing = on; cancelAnimationFrame(timer); clearInterval(timer)
       if (on) {
         if (pos >= sum.landingIdx) { pos = sum.takeoffIdx; frac = 0 }
         let tc = nowT(), last = performance.now()
-        timer = setInterval(() => {
-          const now = performance.now(); tc += self.speed * (now - last); last = now
+        const step = (now) => {
+          if (!playing || dead) return
+          tc += self.speed * Math.min(100, now - last); last = now
           const tEnd = fixes[sum.landingIdx].t
-          if (tc >= tEnd) { pos = sum.landingIdx; frac = 0; self.play(false); if (self.onStop) self.onStop() }
-          else { pos = idxOf(tc); frac = pos < n - 1 ? (tc - fixes[pos].t) / Math.max(1, fixes[pos + 1].t - fixes[pos].t) : 0 }
-          self.draw()
-        }, 33)
+          if (tc >= tEnd) { pos = sum.landingIdx; frac = 0; self.play(false); if (self.onStop) self.onStop(); self.draw(); return }
+          pos = idxOf(tc); frac = pos < n - 1 ? (tc - fixes[pos].t) / Math.max(1, fixes[pos + 1].t - fixes[pos].t) : 0
+          self.draw(); timer = requestAnimationFrame(step)
+        }
+        timer = requestAnimationFrame(step)
       }
     }
     self.isPlaying = () => playing
-    self.destroy = () => { dead = true; clearInterval(timer); try { const e = gl && gl.getExtension('WEBGL_lose_context'); e && e.loseContext() } catch (e) { /* egal */ } }
+    self.destroy = () => { dead = true; clearInterval(timer); cancelAnimationFrame(timer); try { const e = gl && gl.getExtension('WEBGL_lose_context'); e && e.loseContext() } catch (e) { /* egal */ } }
     self.resize = () => { size(); self.draw() }
     // Gesten: ein Finger drehen/neigen, zwei Finger zoomen
     const ptrs = new Map(); let lastD = 0
