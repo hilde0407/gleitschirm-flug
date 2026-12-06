@@ -1155,12 +1155,13 @@
     favOpen = null
     const km = (d) => (d < 10000 ? num(d / 1000, 1) : Math.round(d / 1000)) + ' km'
     for (const f of L) {
-      const r = el('<button class="mrow favrow"><i class="fdot" style="background:#6b7a90"></i><div style="flex:1;min-width:0"><b style="display:block;font-size:1.05rem">' + esc(f.n) + '</b><div class="dim fsub" style="font-size:.82rem;margin-top:2px">' + (f.h ? 'Start ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + km(f._d) : '') + '</div><div class="fw dim" style="font-size:.85rem;margin-top:3px">Wetter lädt …</div></div><span>›</span></button>')
+      const r = el('<button class="mrow favrow"><i class="fdot" style="background:#6b7a90"></i><div style="flex:1;min-width:0"><b style="display:block;font-size:1.05rem">' + esc(f.n) + '</b><div class="dim fsub" style="font-size:.82rem;margin-top:2px">' + (f.h ? 'Start ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + km(f._d) : '') + '</div><div class="fw dim" style="font-size:.85rem;margin-top:3px">Wetter lädt …</div></div><span class="farr"></span><span>›</span></button>')
       r.onclick = () => { favOpen = f.k; render() }
       v.appendChild(r)
       conditions(f).then((o) => {
         const k = o.c, t = TONE[o.tone] || TONE.warn
         r.querySelector('.fdot').style.background = t[0]
+        r.querySelector('.farr').innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" style="transform:rotate(' + Math.round(k.wind_direction_10m + 180) + 'deg);color:' + t[0] + '" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M6 10l6-6 6 6"/></svg>'
         const w = r.querySelector('.fw'); w.className = 'fw'; w.innerHTML = '<span style="color:' + t[0] + ';font-weight:700">' + t[1] + '</span> · Wind ' + dirTxt(k.wind_direction_10m) + ' ' + Math.round(k.wind_speed_10m) + ' km/h (Böen ' + Math.round(k.wind_gusts_10m) + ')'
       }).catch(() => { r.querySelector('.fw').textContent = 'Wetter nicht verfügbar' })
     }
@@ -1172,8 +1173,9 @@
       const mine = mem.filter((r) => hasPos(r) && (r.site === f.n || FBCore.distanceM(r.summary.takeoffLat, r.summary.takeoffLon, f.la, f.lo) <= 350))
       let fl = '<span class="dim">Noch kein eigener Flug von hier.</span>'
       if (mine.length) { const P = FBGroups.sumOf(mine), last = Math.max(...mine.map((r) => r.summary.takeoffTimeMs)), top = mine.reduce((a, r) => (r.summary.maxAlt > a.summary.maxAlt ? r : a)); fl = '<b>Deine Flüge hier:</b> ' + sumLine(P) + ' · höchster Punkt ' + Math.round(P.maxAlt) + ' m · letzter Flug ' + fmtDate(last) + ' · längster ' + fmtDur(Math.max(...mine.map((r) => r.summary.durationS))) }
-      const c = el('<div class="card"><div class="row sp"><b style="font-size:1.1rem">★ ' + esc(f.n) + '</b><span class="row" style="gap:6px"><button class="btn ghost sm" data-m="1">Karte</button><button class="btn ghost sm" data-x="1">Entfernen</button></span></div><div class="dim" style="margin:4px 0">' + (f.h ? 'Startrichtung ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + (f._d < 10000 ? num(f._d / 1000, 1) : Math.round(f._d / 1000)) + ' km entfernt' : '') + '</div><div class="fcond dim">Wetter lädt …</div><div class="fday" style="margin-top:10px"></div><div style="margin-top:10px;font-size:14px">' + fl + '</div></div>')
+      const c = el('<div class="card"><div class="row sp"><b style="font-size:1.1rem">★ ' + esc(f.n) + '</b><span class="row" style="gap:6px"><button class="btn ghost sm" data-w="1">Wind</button><button class="btn ghost sm" data-m="1">Karte</button><button class="btn ghost sm" data-x="1">Entfernen</button></span></div><div class="dim" style="margin:4px 0">' + (f.h ? 'Startrichtung ' + esc(f.h) : 'Startrichtung unbekannt') + (f._d != null ? ' · ' + (f._d < 10000 ? num(f._d / 1000, 1) : Math.round(f._d / 1000)) + ' km entfernt' : '') + '</div><div class="fcond dim">Wetter lädt …</div><div class="fday" style="margin-top:10px"></div><div style="margin-top:10px;font-size:14px">' + fl + '</div></div>')
       c.querySelector('[data-m]').onclick = () => { dbFocus = f; placeMode = 'db'; render() }
+      c.querySelector('[data-w]').onclick = () => { jset('fb_wind', true); dbFocus = f; placeMode = 'db'; render() }
       c.querySelector('[data-x]').onclick = async () => { if (await ask('„' + f.n + '“ aus den Favoriten entfernen?', 'Entfernen', true)) { toggleFav(f); favOpen = null; render() } }
       v.appendChild(c)
       conditions(f).then((o) => {
@@ -1689,7 +1691,7 @@
     // Wetter am Start (Open-Meteo, gespeichert am Flug)
     {
       const wc = el('<div class="card"><b>Wetter am Start</b><div id="wxb" style="margin-top:6px"></div></div>'); body.appendChild(wc)
-      const showWx = () => { const w = r.wx, b = $('#wxb', wc); if (w) { b.innerHTML = '<div>' + Math.round(w.t) + ' °C · Wind ' + FBXC.dirTxt(w.wd) + ' ' + Math.round(w.ws) + ' km/h (Böen ' + Math.round(w.g) + ') · Bewölkung ' + Math.round(w.c) + ' % · Niederschlag ' + num(w.p, 1) + ' mm</div><div class="dim" style="font-size:12px;margin-top:4px">Modellwerte von Open-Meteo für die Startstunde, keine Messung am Platz.</div>' } else { b.innerHTML = '<button class="btn ghost" id="wxgo">Wetter laden</button>'; $('#wxgo', b).onclick = loadWx } }
+      const showWx = () => { const w = r.wx, b = $('#wxb', wc); if (w) { b.innerHTML = '<div>' + Math.round(w.t) + ' °C · Wind ' + FBXC.dirTxt(w.wd) + ' ' + Math.round(w.ws) + ' km/h (Böen ' + Math.round(w.g) + ') · Bewölkung ' + Math.round(w.c) + ' % · Niederschlag ' + num(w.p, 1) + ' mm</div>' + (() => { const we = FBXC.wind(fixes, a.thermals); if (!we) return ''; const df = Math.abs(((we.from - w.wd + 540) % 360) - 180); return '<div style="margin-top:8px"><b>Im Flug geschätzt:</b> ' + FBXC.dirTxt(we.from) + ' ' + Math.round(we.kmh) + ' km/h in Thermikhöhe</div><div class="dim" style="font-size:12px">Gegenüber dem Modell am Boden: ' + (df <= 30 ? 'ähnliche Richtung' : 'Richtung weicht um ca. ' + Math.round(df) + '° ab') + ', ' + (we.kmh >= w.ws ? 'stärker um ' : 'schwächer um ') + Math.round(Math.abs(we.kmh - w.ws)) + ' km/h. Mit der Höhe nimmt der Wind meist zu und dreht.</div>' })() + '<div class="dim" style="font-size:12px;margin-top:6px">Modellwerte von Open-Meteo für die Startstunde, keine Messung am Platz.</div>' } else { b.innerHTML = '<button class="btn ghost" id="wxgo">Wetter laden</button>'; $('#wxgo', b).onclick = loadWx } }
       const loadWx = async () => {
         const b = $('#wxb', wc); b.innerHTML = '<span class="dim">lädt …</span>'
         try {

@@ -1,5 +1,6 @@
 // Änderungsprotokoll der App (neueste Version zuerst). Bei jeder Änderung hier ergänzen und versionName in android/app/build.gradle anpassen.
 window.FB_CHANGES = [
+  { v: '1.2.0', d: '2026-12-06', t: ['Favoriten: Windpfeil in der Liste (Richtung, in die der Wind weht) und Knopf „Wind“ in der Ansicht, der die Karte mit Windströmung am Platz öffnet', 'Flug-Detail: Wetter am Start vergleicht die im Flug geschätzte Thermikhöhen-Windrichtung und -stärke mit dem Modell am Boden'] },
   { v: '1.1.1', d: '2026-12-06', t: ['Windkarte: Animation deutlich langsamer und ruhiger'] },
   { v: '1.1.0', d: '2026-12-06', t: ['Favoriten zuerst als Liste mit Ampel (grün gut, gelb Vorsicht, rot ungünstig) und aktuellem Wind; Tipp öffnet die ganze Ansicht, Zurück-Taste führt zur Liste'] },
   { v: '1.0.2', d: '2026-12-06', t: ['Aufzeichnung › Töne und Warnungen neu gestaltet: Gruppen (Vario, Höhenwarnung, Luftraum, Sicherheit), einheitliche Schalter, Regler mit Werten, Höhengrenzen nebeneinander'] },

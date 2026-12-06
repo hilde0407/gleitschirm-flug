@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def appVersion = '1.1.1'
+def appVersion = '1.2.0'
 
 android {
     namespace 'de.gleitschirm.flugbuch'
