@@ -64,7 +64,7 @@
     const ctx = cv.getContext('2d')
     let on = false, level = o.level || '10m', hour = 0, d = null, cover = null, W = 0, H = 0, dpr = 1
     let field = null, FW = 0, FH = 0, parts = [], raf = 0, key = '', fetchT = null, busy = false, token = 0
-    const CELL = 20, SPD = 0.032 // Pixel je km/h und Bild (langsame, ruhige Strömung)
+    const CELL = 20, SPD = 0.018 // Pixel je km/h und Bild (langsame, ruhige Strömung)
     self.onState = null
     const state = (s) => { if (self.onState) self.onState(s) }
     function size() {
@@ -92,7 +92,7 @@
       const q = (o2) => (field[k + o2] * (1 - a) + field[k + 2 + o2] * a) * (1 - b) + (field[k + FW * 2 + o2] * (1 - a) + field[k + FW * 2 + 2 + o2] * a) * b
       return [q(0), q(1)]
     }
-    const spawn = (p) => { p.x = Math.random() * W; p.y = Math.random() * H; p.a = 0; p.m = 60 + Math.random() * 100 }
+    const spawn = (p) => { p.x = Math.random() * W; p.y = Math.random() * H; p.a = 0; p.m = 80 + Math.random() * 130 }
     function reset() {
       size(); ctx.clearRect(0, 0, W, H)
       const n = Math.min(1000, Math.round(W * H / 520))
@@ -107,7 +107,7 @@
       const sz = map.size(); if (sz[0] !== W || sz[1] !== H) key = ''
       if (k !== key) { key = k; reset(); schedule() }
       if (field && !document.hidden) {
-        ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = 'rgba(0,0,0,0.045)'; ctx.fillRect(0, 0, W, H)
+        ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = 'rgba(0,0,0,0.03)'; ctx.fillRect(0, 0, W, H)
         ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 1.4; ctx.lineCap = 'round'
         const paths = SCALE.map(() => new Path2D())
         for (const p of parts) {
